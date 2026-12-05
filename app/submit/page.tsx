@@ -1,13 +1,23 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import IntakeForm from '@/components/intake/IntakeForm';
+import { createClient } from '@/lib/supabase/server';
+import { loginPath } from '@/lib/auth/hub';
 
 export const metadata: Metadata = {
   title: 'Share a Story | Speak for the Dead',
-  description: 'Add your story to the Truth Engine. Anonymous, respectful, and designed for those who grieve.',
+  description: 'Add your story to Speak for the Dead. Anonymous, respectful, and designed for those who grieve.',
 };
 
-export default function SubmitPage() {
+export default async function SubmitPage() {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    redirect(loginPath('/submit'));
+  }
+
   return (
     <div style={{
       minHeight: '100vh',
@@ -38,13 +48,11 @@ export default function SubmitPage() {
           display: 'flex', alignItems: 'center', gap: '6px',
           transition: 'color 0.2s',
         }}
-          onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'rgba(255,255,255,0.7)'; }}
-          onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = 'rgba(255,255,255,0.35)'; }}
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
             <path d="M9 12L4 7l5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          Truth Engine
+          Speak for the Dead
         </Link>
       </nav>
 

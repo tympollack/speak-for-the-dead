@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z, ZodError } from 'zod';
 import { screenUserText } from '@/lib/moderation/screen';
 import { analyzeStory } from '@/lib/llm/analyze';
+import { createClient } from '@/lib/supabase/server';
 
 // ---------------------------------------------------------------------------
 // Request body schema
@@ -44,6 +45,16 @@ const AnalyzeRequestSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: 'unauthorized', message: 'Please sign in before submitting a story.' },
+      { status: 401 },
+    );
+  }
+
   // ── 1. Parse & validate request body ─────────────────────────────────────
   let body: unknown;
   try {

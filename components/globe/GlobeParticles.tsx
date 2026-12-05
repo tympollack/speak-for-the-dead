@@ -1,23 +1,21 @@
 'use client';
 
-import { useMemo, useRef, useEffect, useCallback } from 'react';
+import { useMemo, useRef, useEffect } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 /* ── Types ──────────────────────────────────────────────────── */
 export interface GlobeParticle {
   id: string;
-  incident_outcome: 'FATALITY' | 'INJURY' | 'ILLNESS' | 'NEAR_MISS' | 'SPARED';
+  outcome_type: 0 | 1;
   agency_codes: string[];
-  preventability_score: number;
-  pull_quote: string;
-  is_verified: boolean;
+  is_anchor: boolean;
 }
 
 interface GlobeParticlesProps {
   particles: GlobeParticle[];
   activeAgency: string | null;
-  onParticleClick: (particle: { id: string; pull_quote: string }) => void;
+  onParticleSelect: (index: number) => void;
 }
 
 /* ── Seeded pseudo-random (mulberry32) ──────────────────────── */
@@ -45,21 +43,16 @@ function randomSpherePoint(rand: () => number): [number, number, number] {
 
 /* ── Color per outcome ──────────────────────────────────────── */
 function outcomeColor(
-  outcome: GlobeParticle['incident_outcome'],
-  isVerified: boolean
+  outcome_type: 0 | 1,
+  is_anchor: boolean
 ): [number, number, number] {
-  const boost = isVerified ? 1.15 : 1.0;
-  switch (outcome) {
-    case 'FATALITY':
-      return [1.0 * boost, 0.35 * boost, 0.15 * boost];
-    case 'INJURY':
-      return [1.0 * boost, 0.55 * boost, 0.2 * boost];
-    case 'ILLNESS':
-      return [0.9 * boost, 0.42 * boost, 0.22 * boost];
-    case 'NEAR_MISS':
-      return [0.3 * boost, 0.75 * boost, 0.94 * boost];
-    case 'SPARED':
-      return [0.2 * boost, 0.79 * boost, 0.94 * boost];
+  const boost = is_anchor ? 1.3 : 1.0;
+  if (outcome_type === 0) {
+    // Fallen (FATALITY/INJURY/ILLNESS) -> Warm Red/Orange
+    return [1.0 * boost, 0.45 * boost, 0.2 * boost];
+  } else {
+    // Spared (SPARED/NEAR_MISS) -> Cool Blue/Cyan
+    return [0.25 * boost, 0.77 * boost, 0.94 * boost];
   }
 }
 
@@ -67,9 +60,9 @@ function outcomeColor(
 export default function GlobeParticles({
   particles,
   activeAgency,
-  onParticleClick,
+  onParticleSelect,
 }: GlobeParticlesProps) {
-  const { raycaster, camera, size } = useThree();
+  const { camera, gl } = useThree();
   const pointsRef = useRef<THREE.Points>(null!);
   const positionsRef = useRef<Float32Array>(new Float32Array(0));
   const targetRef = useRef<Float32Array>(new Float32Array(0));
@@ -82,12 +75,18 @@ export default function GlobeParticles({
     for (let i = 0; i < count; i++) {
       const rand = seededRandom(i * 31337 + 7);
       const [x, y, z] = randomSpherePoint(rand);
-      arr[i * 3]     = x;
-      arr[i * 3 + 1] = y;
-      arr[i * 3 + 2] = z;
+      arr[i * 3]     = x * 0.85;
+      arr[i * 3 + 1] = y * 0.85;
+      arr[i * 3 + 2] = z * 0.85;
     }
     return arr;
   }, [count]);
+
+  /* ── Writable position buffer owned by the geometry ─────── */
+  const geometryPositions = useMemo<Float32Array>(
+    () => new Float32Array(scatteredPositions),
+    [scatteredPositions],
+  );
 
   /* ── Clustered positions (agency filter active) ──────────── */
   const clusteredPositions = useMemo<Float32Array>(() => {
@@ -101,44 +100,61 @@ export default function GlobeParticles({
       const [bx, by, bz] = randomSpherePoint(rand);
 
       if (matches) {
-        // Cluster into front hemisphere, tight sphere sector
+        // Column layout: shift right
         const clusterRand = seededRandom(i * 99991 + 3);
-        const theta = (clusterRand() - 0.5) * Math.PI * 0.6;
-        const phi = clusterRand() * Math.PI * 0.5;
-        arr[i * 3]     = Math.sin(phi) * Math.cos(theta) * 0.92;
-        arr[i * 3 + 1] = Math.sin(phi) * Math.sin(theta) * 0.92;
-        arr[i * 3 + 2] = Math.abs(Math.cos(phi)) * 0.92 + 0.08;
+        const radius = clusterRand() * 0.35;
+        const theta = clusterRand() * Math.PI * 2;
+        const y = (clusterRand() - 0.5) * 1.5; // spanning -0.75 to 0.75
+
+        arr[i * 3]     = Math.cos(theta) * radius + 1.0;
+        arr[i * 3 + 1] = y;
+        arr[i * 3 + 2] = Math.sin(theta) * radius;
       } else {
-        // Push non-matching to back hemisphere
-        arr[i * 3]     = bx;
-        arr[i * 3 + 1] = by;
-        arr[i * 3 + 2] = -Math.abs(bz) - 0.05;
+        // Globe layout: shift left (keep normal size, don't expand too much if side-by-side)
+        arr[i * 3]     = bx * 0.85 - 1.0;
+        arr[i * 3 + 1] = by * 0.85;
+        arr[i * 3 + 2] = bz * 0.85;
       }
     }
     return arr;
   }, [activeAgency, count, particles, scatteredPositions]);
 
+  /* ── Target Opacities ────────────────────────────────────── */
+  const targetOpacities = useMemo<Float32Array>(() => {
+    const arr = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const p = particles[i];
+      if (!activeAgency) {
+        arr[i] = 1.0;
+      } else {
+        const matches = p.agency_codes.includes(activeAgency);
+        arr[i] = matches ? 1.0 : 0.1;
+      }
+    }
+    return arr;
+  }, [activeAgency, count, particles]);
+
   /* ── Colors ─────────────────────────────────────────────── */
   const colors = useMemo<Float32Array>(() => {
-    const arr = new Float32Array(count * 3);
+    // We use an RGBA buffer (4 values per particle)
+    const arr = new Float32Array(count * 4);
     for (let i = 0; i < count; i++) {
-      const [r, g, b] = outcomeColor(particles[i].incident_outcome, particles[i].is_verified);
-      arr[i * 3]     = Math.min(r, 1.0);
-      arr[i * 3 + 1] = Math.min(g, 1.0);
-      arr[i * 3 + 2] = Math.min(b, 1.0);
+      const p = particles[i];
+      const [r, g, b] = outcomeColor(p.outcome_type, p.is_anchor);
+      arr[i * 4]     = Math.min(r, 1.0);
+      arr[i * 4 + 1] = Math.min(g, 1.0);
+      arr[i * 4 + 2] = Math.min(b, 1.0);
+      arr[i * 4 + 3] = 1.0; // Initial alpha
     }
     return arr;
   }, [count, particles]);
 
-  /* ── Sizes (fatalities slightly larger) ──────────────────── */
+  /* ── Sizes ───────────────────────────────────────────────── */
   const sizes = useMemo<Float32Array>(() => {
     const arr = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       const p = particles[i];
-      arr[i] =
-        p.incident_outcome === 'FATALITY' ? 0.022 :
-        p.is_verified ? 0.018 :
-        0.015;
+      arr[i] = p.is_anchor ? 0.045 : (p.outcome_type === 0 ? 0.038 : 0.032);
     }
     return arr;
   }, [count, particles]);
@@ -151,64 +167,192 @@ export default function GlobeParticles({
     targetRef.current = clusteredPositions;
   }, [clusteredPositions, count, scatteredPositions]);
 
-  /* ── Animation loop: lerp toward target ─────────────────── */
+  /* ── Animation loop: lerp toward target positions and opacities ─── */
   useFrame(() => {
     if (!pointsRef.current) return;
-    const cur = positionsRef.current;
-    const tgt = targetRef.current;
-    if (!cur || !tgt || cur.length !== tgt.length) return;
-
-    let dirty = false;
-    for (let i = 0; i < cur.length; i++) {
-      const delta = tgt[i] - cur[i];
-      if (Math.abs(delta) > 0.0001) {
-        cur[i] += delta * 0.05;
-        dirty = true;
+    const curPos = positionsRef.current;
+    const tgtPos = targetRef.current;
+    const geo = pointsRef.current.geometry as THREE.BufferGeometry;
+    
+    // Lerp positions
+    let posDirty = false;
+    if (curPos && tgtPos && curPos.length === tgtPos.length) {
+      for (let i = 0; i < curPos.length; i++) {
+        const delta = tgtPos[i] - curPos[i];
+        if (Math.abs(delta) > 0.0001) {
+          curPos[i] += delta * 0.05;
+          posDirty = true;
+        }
+      }
+      if (posDirty) {
+        const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+        posAttr.set(curPos);
+        posAttr.needsUpdate = true;
+        geo.computeBoundingSphere();
       }
     }
 
-    if (dirty) {
-      const geo = pointsRef.current.geometry as THREE.BufferGeometry;
-      const attr = geo.getAttribute('position') as THREE.BufferAttribute;
-      attr.set(cur);
-      attr.needsUpdate = true;
+    // Lerp opacities
+    let colorDirty = false;
+    const colorAttr = geo.getAttribute('color') as THREE.BufferAttribute;
+    const curColors = colorAttr.array as Float32Array;
+    if (curColors && curColors.length === count * 4) {
+      for (let i = 0; i < count; i++) {
+        const curAlpha = curColors[i * 4 + 3];
+        const tgtAlpha = targetOpacities[i];
+        const deltaAlpha = tgtAlpha - curAlpha;
+        
+        if (Math.abs(deltaAlpha) > 0.001) {
+          curColors[i * 4 + 3] += deltaAlpha * 0.05;
+          colorDirty = true;
+        }
+      }
+      if (colorDirty) {
+        colorAttr.needsUpdate = true;
+      }
     }
   });
 
-  /* ── Click handling via raycaster ────────────────────────── */
-  const handleClick = useCallback(
-    (e: { nativeEvent: MouseEvent }) => {
-      if (!pointsRef.current) return;
-      const rect = (e.nativeEvent.target as HTMLElement).getBoundingClientRect();
-      const ndcX = ((e.nativeEvent.clientX - rect.left) / size.width) * 2 - 1;
-      const ndcY = -((e.nativeEvent.clientY - rect.top) / size.height) * 2 + 1;
-      raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-      const hits = raycaster.intersectObject(pointsRef.current);
-      if (hits.length > 0 && hits[0].index !== undefined) {
-        const idx = hits[0].index;
-        if (idx < particles.length) {
-          onParticleClick({
-            id: particles[idx].id,
-            pull_quote: particles[idx].pull_quote,
-          });
+  /* ── Debounced Hover Handling ────────────────────────────── */
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRaycast = useRef<number>(0);
+  const pointerStart = useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    time: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const particleRaycaster = new THREE.Raycaster();
+
+    if (particleRaycaster.params.Points) {
+      particleRaycaster.params.Points.threshold = 0.05;
+    }
+
+    const hitTestParticle = (clientX: number, clientY: number) => {
+      if (!pointsRef.current) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+
+      const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      particleRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+      const hits = particleRaycaster.intersectObject(pointsRef.current);
+      let best: THREE.Intersection | null = null;
+
+      for (const hit of hits) {
+        if (hit.index === undefined) continue;
+        const p = particles[hit.index];
+        if (!p) continue;
+        if (activeAgency && !p.agency_codes.includes(activeAgency)) continue;
+
+        const rayDistance = hit.distanceToRay ?? 0;
+        const bestRayDistance = best?.distanceToRay ?? 0;
+        if (
+          !best ||
+          rayDistance < bestRayDistance ||
+          (rayDistance === bestRayDistance && hit.distance < best.distance)
+        ) {
+          best = hit;
         }
       }
-    },
-    [camera, onParticleClick, particles, raycaster, size]
-  );
+
+      return best?.index ?? null;
+    };
+
+    const clearHover = () => {
+      document.body.style.cursor = 'auto';
+      if (hoverTimer.current) {
+        clearTimeout(hoverTimer.current);
+        hoverTimer.current = null;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      if (e.buttons !== 0) {
+        clearHover();
+        return;
+      }
+
+      const now = performance.now();
+      if (now - lastRaycast.current < 100) return;
+      lastRaycast.current = now;
+
+      const idx = hitTestParticle(e.clientX, e.clientY);
+      if (idx !== null) {
+        document.body.style.cursor = 'pointer';
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        hoverTimer.current = setTimeout(() => {
+          onParticleSelect(idx);
+        }, 200);
+      } else {
+        clearHover();
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      clearHover();
+      pointerStart.current = {
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+        time: performance.now(),
+      };
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const start = pointerStart.current;
+      pointerStart.current = null;
+      if (!start || start.pointerId !== e.pointerId) return;
+
+      const movement = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      const elapsed = performance.now() - start.time;
+      if (movement > 8 || elapsed > 700) return;
+
+      const idx = hitTestParticle(e.clientX, e.clientY);
+      if (idx !== null) {
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        onParticleSelect(idx);
+      }
+    };
+
+    const onPointerCancel = () => {
+      pointerStart.current = null;
+    };
+
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('pointerleave', clearHover);
+
+    return () => {
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
+      canvas.removeEventListener('pointerleave', clearHover);
+      clearHover();
+    };
+  }, [activeAgency, camera, gl, onParticleSelect, particles]);
 
   if (count === 0) return null;
 
   return (
-    <points ref={pointsRef} onClick={handleClick}>
-      <bufferGeometry>
+    <points ref={pointsRef}>
+      <bufferGeometry key={count}>
         <bufferAttribute
           attach="attributes-position"
-          args={[positionsRef.current.length > 0 ? positionsRef.current : scatteredPositions, 3]}
+          args={[geometryPositions, 3]}
         />
         <bufferAttribute
           attach="attributes-color"
-          args={[colors, 3]}
+          args={[colors, 4]}
         />
         <bufferAttribute
           attach="attributes-size"
@@ -217,10 +361,9 @@ export default function GlobeParticles({
       </bufferGeometry>
       <pointsMaterial
         vertexColors
-        size={0.015}
+        size={0.035}
         sizeAttenuation
         transparent
-        opacity={0.88}
         depthWrite={false}
         blending={THREE.AdditiveBlending}
       />

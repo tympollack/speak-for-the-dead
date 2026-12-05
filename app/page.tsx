@@ -1,30 +1,61 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import GlobeSection from '@/components/globe/GlobeSection';
+import AuthGateButton from '@/components/AuthGateButton';
 
 export const metadata: Metadata = {
-  title: 'Truth Engine | Speak for the Dead',
+  title: 'Speak for the Dead',
   description:
-    'Every dot is a life. Every cluster is a systemic failure. The human cost of regulatory rollback, in real time.',
+    'Every story is an evidence point. Every cluster is a systemic failure. The human cost of regulatory rollback, in real time.',
 };
 
-
+interface GlobeSkeletonRow {
+  id: string;
+  outcome_type: 0 | 1;
+  is_anchor: boolean | null;
+  agency_codes: string[] | null;
+}
 
 export default async function HomePage() {
   const supabase = await createClient();
-  const { data: particles } = await supabase
-    .from('globe_particles')
-    .select('id, incident_outcome, pull_quote, preventability_score, verification_tier, agency_codes')
-    .limit(2000);
+  
+  // 1. Get total count first to know how many pages to fetch
+  const { count } = await supabase
+    .from('globe_skeleton')
+    .select('*', { count: 'exact', head: true });
+
+  let particles: GlobeSkeletonRow[] = [];
+  
+  if (count && count > 0) {
+    const pageSize = 1000;
+    // Cap at 10,000 particles (10 pages) for safety
+    const pages = Math.min(Math.ceil(count / pageSize), 10);
+    const promises = [];
+    
+    // 2. Fetch all pages in parallel to keep page load lightning fast
+    for (let i = 0; i < pages; i++) {
+      promises.push(
+        supabase
+          .from('globe_skeleton')
+          .select('id, outcome_type, is_anchor, agency_codes')
+          .range(i * pageSize, (i + 1) * pageSize - 1)
+      );
+    }
+    
+    const results = await Promise.all(promises);
+    results.forEach((res) => {
+      if (res.data) particles = particles.concat(res.data);
+    });
+  }
 
   return (
     <>
       {/* Full-viewport globe — map DB verification_tier to the boolean GlobeParticle expects */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
-        <GlobeSection particles={(particles ?? []).map((p) => ({
-          ...p,
-          is_verified: p.verification_tier === 'ANCHOR',
+        <GlobeSection particles={(particles ?? []).filter((p) => p.id).map((p) => ({
+          id: p.id,
+          outcome_type: p.outcome_type,
+          is_anchor: !!p.is_anchor,
           agency_codes: Array.isArray(p.agency_codes) ? p.agency_codes : [],
         }))} />
       </div>
@@ -64,10 +95,8 @@ export default async function HomePage() {
         transform: 'translateX(-50%)',
         zIndex: 10, textAlign: 'center',
       }}>
-        {/* CTA button — hover via CSS class defined in globals.css */}
-        <Link href="/submit" className="cta-btn">
-          Add Your Story
-        </Link>
+        {/* CTA button — handles SunShade Hub auth handoff */}
+        <AuthGateButton />
         <p style={{ color: 'rgba(255,255,255,0.35)', fontSize: '0.75rem', marginTop: '10px', letterSpacing: '0.05em' }}>
           Anonymous &middot; Zero friction &middot; One minute
         </p>

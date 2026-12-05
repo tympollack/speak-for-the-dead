@@ -1,10 +1,13 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useCallback } from 'react';
 import { Canvas } from '@react-three/fiber';
+import { createClient } from '@/lib/supabase/client';
 import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
 import Link from 'next/link';
 import GlobeControls from './GlobeControls';
 import type { GlobeParticle } from './GlobeParticles';
@@ -20,10 +23,11 @@ interface TruthEngineGlobeProps {
 
 /* ── Component ──────────────────────────────────────────────── */
 export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
+  const supabase = useMemo(() => createClient(), []);
   const [activeAgency, setActiveAgency] = useState<string | null>(null);
   const [selectedParticle, setSelectedParticle] = useState<{
     id: string;
-    pull_quote: string;
+    pull_quote: string | null;
   } | null>(null);
 
   /* ── Counts ─────────────────────────────────────────────── */
@@ -31,11 +35,7 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
     let fallen = 0;
     let spared = 0;
     for (const p of particles) {
-      if (
-        p.incident_outcome === 'FATALITY' ||
-        p.incident_outcome === 'INJURY' ||
-        p.incident_outcome === 'ILLNESS'
-      ) {
+      if (p.outcome_type === 0) {
         fallen++;
       } else {
         spared++;
@@ -44,36 +44,109 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
     return { fallenCount: fallen, sparedCount: spared };
   }, [particles]);
 
+  const quoteCache = useRef<Map<string, string>>(new Map());
+  const pendingQuotes = useRef<Map<string, Promise<string>>>(new Map());
+  const selectionVersion = useRef(0);
+
+  const handleAgencyFilter = useCallback((agency: string | null) => {
+    selectionVersion.current += 1;
+    setSelectedParticle(null);
+    setActiveAgency(agency);
+  }, []);
+
+  const closeSelectedParticle = useCallback(() => {
+    selectionVersion.current += 1;
+    setSelectedParticle(null);
+  }, []);
+
+  const handleParticleSelect = useCallback((index: number) => {
+    const particle = particles[index];
+    if (!particle) return;
+
+    if (activeAgency && !particle.agency_codes.includes(activeAgency)) {
+      closeSelectedParticle();
+      return;
+    }
+
+    const version = ++selectionVersion.current;
+    const cachedQuote = quoteCache.current.get(particle.id);
+
+    if (cachedQuote) {
+      setSelectedParticle({ id: particle.id, pull_quote: cachedQuote });
+      return;
+    }
+
+    setSelectedParticle({ id: particle.id, pull_quote: null });
+
+    let pendingQuote = pendingQuotes.current.get(particle.id);
+    if (!pendingQuote) {
+      pendingQuote = (async () => {
+        let quote = 'A story from Speak for the Dead.';
+        try {
+          const { data, error } = await supabase
+            .from('stories')
+            .select('pull_quote')
+            .eq('id', particle.id)
+            .eq('moderation_status', 'APPROVED')
+            .maybeSingle();
+
+          if (error) {
+            console.error('[TruthEngineGlobe] Failed to fetch story preview:', error);
+          } else if (data?.pull_quote) {
+            quote = data.pull_quote;
+          }
+        } catch (err) {
+          console.error('[TruthEngineGlobe] Failed to fetch story preview:', err);
+        } finally {
+          pendingQuotes.current.delete(particle.id);
+        }
+
+        quoteCache.current.set(particle.id, quote);
+        return quote;
+      })();
+      pendingQuotes.current.set(particle.id, pendingQuote);
+    }
+
+    void pendingQuote.then((quote) => {
+      if (selectionVersion.current === version) {
+        setSelectedParticle({ id: particle.id, pull_quote: quote });
+      }
+    });
+  }, [activeAgency, closeSelectedParticle, particles, supabase]);
+
   return (
     <div style={wrapperStyle}>
       {/* ── HUD overlay ─────────────────────────────────────── */}
-      <GlobeControls
-        activeAgency={activeAgency}
-        onAgencyFilter={setActiveAgency}
-        fallenCount={fallenCount}
-        sparedCount={sparedCount}
-      />
+      <div style={{ position: 'relative', zIndex: 50, pointerEvents: 'none' }}>
+        <GlobeControls
+          activeAgency={activeAgency}
+          onAgencyFilter={handleAgencyFilter}
+          fallenCount={fallenCount}
+          sparedCount={sparedCount}
+        />
+      </div>
 
       {/* ── WebGL Canvas ─────────────────────────────────────── */}
-      <Canvas
-        camera={{ position: [0, 0, 3], fov: 60 }}
-        gl={{ antialias: true, alpha: true }}
-        style={{ background: 'transparent', width: '100%', height: '100%' }}
-        dpr={[1, 2]}
-      >
+      <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
+        <Canvas
+          camera={{ position: [0, 0, 3], fov: 60 }}
+          gl={{ antialias: true, alpha: true }}
+          style={{ background: 'transparent', width: '100%', height: '100%' }}
+          dpr={[1, 1.5]}
+        >
         {/* Lighting */}
         <ambientLight intensity={0.4} />
         <pointLight position={[5, 5, 5]} intensity={1.2} color="#FF6B35" />
         <pointLight position={[-5, -5, -5]} intensity={0.6} color="#4CC9F0" />
 
         {/* Globe wire-sphere */}
-        <GlobeWireSphere />
+        <GlobeWireSphere activeAgency={activeAgency} />
 
         {/* Particles */}
         <GlobeParticles
           particles={particles}
           activeAgency={activeAgency}
-          onParticleClick={setSelectedParticle}
+          onParticleSelect={handleParticleSelect}
         />
 
         {/* Camera controls */}
@@ -90,19 +163,23 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         {/* Post-processing */}
         <EffectComposer>
           <Bloom
-            luminanceThreshold={0.18}
+            luminanceThreshold={0.05}
             luminanceSmoothing={0.9}
-            intensity={0.9}
+            intensity={2.5}
+            resolutionScale={0.5}
           />
         </EffectComposer>
       </Canvas>
+      </div>
 
       {/* ── Particle tooltip ──────────────────────────────────── */}
       {selectedParticle && (
         <div style={tooltipStyle} className="glass">
           {/* Quote */}
           <p className="text-playfair" style={quoteStyle}>
-            &ldquo;{selectedParticle.pull_quote}&rdquo;
+            {selectedParticle.pull_quote
+              ? <>&ldquo;{selectedParticle.pull_quote}&rdquo;</>
+              : 'Loading their story…'}
           </p>
 
           {/* Actions */}
@@ -116,7 +193,7 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
             </Link>
             <button
               style={closeStyle}
-              onClick={() => setSelectedParticle(null)}
+              onClick={closeSelectedParticle}
               aria-label="Close"
               id="tooltip-close"
             >
@@ -130,15 +207,41 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
 }
 
 /* ── Wire sphere (globe outline) ─────────────────────────────── */
-function GlobeWireSphere() {
+function GlobeWireSphere({ activeAgency }: { activeAgency: string | null }) {
+  const meshRef = useRef<THREE.Mesh>(null!);
+  const materialRef = useRef<THREE.MeshBasicMaterial>(null!);
+
+  useFrame(() => {
+    // Lerp opacity
+    if (materialRef.current) {
+      const targetOpacity = activeAgency ? 0.12 : 0.0;
+      const currentOpacity = materialRef.current.opacity;
+      const deltaO = targetOpacity - currentOpacity;
+      if (Math.abs(deltaO) > 0.001) {
+        materialRef.current.opacity += deltaO * 0.05;
+      }
+    }
+    
+    // Lerp position side-by-side
+    if (meshRef.current) {
+      const targetX = activeAgency ? -1.0 : 0;
+      const currentX = meshRef.current.position.x;
+      const deltaX = targetX - currentX;
+      if (Math.abs(deltaX) > 0.001) {
+        meshRef.current.position.x += deltaX * 0.05;
+      }
+    }
+  });
+
   return (
-    <mesh>
+    <mesh ref={meshRef}>
       <sphereGeometry args={[1, 36, 36]} />
       <meshBasicMaterial
+        ref={materialRef}
         color="#1a1a2e"
         wireframe
         transparent
-        opacity={0.12}
+        opacity={0.0}
       />
     </mesh>
   );

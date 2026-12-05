@@ -23,6 +23,7 @@ import { z, ZodError } from 'zod';
 import { createClient as createSupabaseAdminClient } from '@supabase/supabase-js';
 import { StoryAnalysisSchema, type StoryAnalysis } from '@/lib/schemas/analysis.schema';
 import { screenPullQuote } from '@/lib/moderation/screen';
+import { createClient } from '@/lib/supabase/server';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -35,11 +36,11 @@ const STORAGE_BUCKET = 'story-documents';
 // ---------------------------------------------------------------------------
 
 function getAdminClient() {
-  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
+    throw new Error('Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
   }
 
   return createSupabaseAdminClient(supabaseUrl, serviceRoleKey, {
@@ -126,11 +127,16 @@ async function triggerDocumentVerification(
   storagePath: string,
   documentType: string,
 ): Promise<void> {
-  const edgeFunctionUrl = `${process.env.SUPABASE_URL}/functions/v1/verify-document`;
+  const edgeFunctionBaseUrl = process.env.SUPABASE_EDGE_FUNCTION_URL?.replace(/\/+$/, '');
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+  if (!edgeFunctionBaseUrl || !serviceRoleKey) {
+    console.error('[/api/submit] Missing SUPABASE_EDGE_FUNCTION_URL or SUPABASE_SERVICE_ROLE_KEY; skipping document verification.');
+    return;
+  }
+
   try {
-    const res = await fetch(edgeFunctionUrl, {
+    const res = await fetch(`${edgeFunctionBaseUrl}/verify-document`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -156,6 +162,16 @@ async function triggerDocumentVerification(
 // ---------------------------------------------------------------------------
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: 'unauthorized', message: 'Please sign in before submitting a story.' },
+      { status: 401 },
+    );
+  }
+
   // ── 1. Parse request body ─────────────────────────────────────────────────
   let body: unknown;
   try {

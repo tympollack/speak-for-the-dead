@@ -24,6 +24,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z, ZodError } from 'zod';
 import { createClient as createSupabaseAdminClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { createClient } from '@/lib/supabase/server';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -51,12 +52,12 @@ const SIGNED_URL_EXPIRY_SECONDS = 300; // 5 minutes
 // ---------------------------------------------------------------------------
 
 function getAdminClient() {
-  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error(
-      'Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables.',
+      'Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables.',
     );
   }
 
@@ -120,6 +121,16 @@ const UploadTokenRequestSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: 'unauthorized', message: 'Please sign in before submitting a story.' },
+      { status: 401 },
+    );
+  }
+
   // ── 1. Parse & validate request ─────────────────────────────────────────
   let body: unknown;
   try {
