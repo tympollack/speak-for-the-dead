@@ -9,23 +9,122 @@ interface StoryPageProps {
   params: Promise<{ id: string }>;
 }
 
-export async function generateMetadata({ params }: StoryPageProps): Promise<Metadata> {
-  const { id } = await params;
+interface UnifiedRecord {
+  id: string;
+  pull_quote: string;
+  narrative: string;
+  incident_outcome: string;
+  preventability_score: number | null;
+  verification_tier: string;
+  display_date: string;
+  agencies: string[];
+  is_federal_record: boolean;
+  source_agency_label: string | null;
+  employer_or_manufacturer: string | null;
+  source_record_id: string | null;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeIncidentAgency(rawAgency: string | null | undefined): string {
+  const upper = (rawAgency ?? '').trim().toUpperCase();
+  if (upper === 'CPSC_RECALLS') return 'CPSC';
+  return upper || 'OTHER';
+}
+
+async function getStoryOrIncident(id: string): Promise<UnifiedRecord | null> {
+  if (!UUID_REGEX.test(id)) return null;
+
   const supabase = await createClient();
-  const { data } = await supabase
+
+  const { data: story, error: storyError } = await supabase
     .from('stories')
-    .select('pull_quote, incident_outcome')
+    .select(`
+      id, pull_quote, narrative, incident_outcome,
+      preventability_score, verification_tier, created_at,
+      story_analysis_tags ( agency_code, regulations ( name ) )
+    `)
     .eq('id', id)
     .eq('moderation_status', 'APPROVED')
-    .single();
+    .maybeSingle();
 
-  if (!data) return { title: 'Story Not Found | Speak for the Dead' };
+  if (storyError) {
+    console.error('Error loading story:', storyError.message);
+  }
+
+  if (story) {
+    const tags = (story.story_analysis_tags ?? []) as Array<{ agency_code: string | null }>;
+    const agencies = [...new Set(tags.map((t) => t.agency_code).filter((a): a is string => Boolean(a)))];
+
+    return {
+      id: story.id,
+      pull_quote: story.pull_quote ?? 'A story from Speak for the Dead.',
+      narrative: story.narrative,
+      incident_outcome: story.incident_outcome,
+      preventability_score: story.preventability_score,
+      verification_tier: story.verification_tier,
+      display_date: story.created_at,
+      agencies,
+      is_federal_record: false,
+      source_agency_label: null,
+      employer_or_manufacturer: null,
+      source_record_id: null,
+    };
+  }
+
+  const { data: incident, error: incidentError } = await supabase
+    .from('federal_incidents')
+    .select(`
+      id, source_agency, source_record_id, incident_date,
+      employer_or_manufacturer, incident_narrative, pull_quote,
+      outcome_type, created_at
+    `)
+    .eq('id', id)
+    .maybeSingle();
+
+  if (incidentError) {
+    console.error('Error loading federal incident:', incidentError.message);
+  }
+
+  if (!incident) return null;
+
+  const normalizedAgency = normalizeIncidentAgency(incident.source_agency);
+  const sourceLabel =
+    incident.source_agency === 'CPSC_RECALLS' ? 'CPSC Recall' : normalizedAgency;
+  const fallbackQuote =
+    incident.pull_quote?.trim() ||
+    incident.incident_narrative?.slice(0, 255) ||
+    'A federal regulatory record from Speak for the Dead.';
 
   return {
-    title: 'A Story | Speak for the Dead',
-    description: data.pull_quote ?? 'A story from Speak for the Dead.',
+    id: incident.id,
+    pull_quote: fallbackQuote,
+    narrative: incident.incident_narrative || fallbackQuote,
+    incident_outcome: incident.outcome_type === 0 ? 'FATALITY' : 'SPARED',
+    preventability_score: null,
+    verification_tier: 'ANCHOR',
+    display_date: incident.incident_date || incident.created_at,
+    agencies: [normalizedAgency],
+    is_federal_record: true,
+    source_agency_label: sourceLabel,
+    employer_or_manufacturer: incident.employer_or_manufacturer || null,
+    source_record_id: incident.source_record_id || null,
+  };
+}
+
+export async function generateMetadata({ params }: StoryPageProps): Promise<Metadata> {
+  const { id } = await params;
+  const record = await getStoryOrIncident(id);
+
+  if (!record) return { title: 'Story Not Found | Speak for the Dead' };
+
+  return {
+    title: record.is_federal_record
+      ? 'A Federal Record | Speak for the Dead'
+      : 'A Story | Speak for the Dead',
+    description: record.pull_quote ?? 'A story from Speak for the Dead.',
     openGraph: {
-      description: data.pull_quote ?? undefined,
+      description: record.pull_quote ?? undefined,
       type: 'article',
     },
   };
@@ -41,30 +140,16 @@ const OUTCOME_COLORS: Record<string, string> = {
 
 export default async function StoryPage({ params }: StoryPageProps) {
   const { id } = await params;
-  const supabase = await createClient();
-
-  const { data: story } = await supabase
-    .from('stories')
-    .select(`
-      id, pull_quote, narrative, incident_outcome,
-      preventability_score, verification_tier, created_at,
-      story_analysis_tags ( agency_code, regulations ( name ) )
-    `)
-    .eq('id', id)
-    .eq('moderation_status', 'APPROVED')
-    .single();
+  const story = await getStoryOrIncident(id);
 
   if (!story) notFound();
 
   const isSpared = story.incident_outcome === 'SPARED' || story.incident_outcome === 'NEAR_MISS';
   const accentColor = OUTCOME_COLORS[story.incident_outcome] ?? 'var(--color-warm-primary)';
-  const formattedDate = new Date(story.created_at).toLocaleDateString('en-US', {
+  const formattedDate = new Date(story.display_date).toLocaleDateString('en-US', {
     year: 'numeric', month: 'long', day: 'numeric',
   });
-
-  // Flatten agency tags
-  const tags = (story.story_analysis_tags ?? []) as Array<{ agency_code: string }>;
-  const agencies = [...new Set(tags.map((t) => t.agency_code).filter(Boolean))];
+  const agencies = story.agencies;
 
   return (
     <div style={{
@@ -98,7 +183,9 @@ export default async function StoryPage({ params }: StoryPageProps) {
             fontSize: '0.78rem', fontWeight: 500, letterSpacing: '0.05em',
             marginBottom: '24px',
           }}>
-            ⚓ Anchor Story · Document Verified
+            {story.is_federal_record
+              ? `⚓ Federal Record · ${story.source_agency_label}`
+              : '⚓ Anchor Story · Document Verified'}
           </div>
         )}
 
@@ -170,8 +257,25 @@ export default async function StoryPage({ params }: StoryPageProps) {
           marginBottom: '32px',
         }}>
           <h2 style={{ color: 'rgba(255,255,255,0.35)', fontSize: '0.75rem', letterSpacing: '0.1em', marginBottom: '20px' }}>
-            THEIR STORY
+            {story.is_federal_record ? 'INCIDENT RECORD' : 'THEIR STORY'}
           </h2>
+          {story.is_federal_record && (story.employer_or_manufacturer || story.source_record_id) && (
+            <div style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '16px',
+              marginBottom: '16px',
+              color: 'rgba(255,255,255,0.5)',
+              fontSize: '0.85rem',
+            }}>
+              {story.employer_or_manufacturer && (
+                <span>Entity: {story.employer_or_manufacturer}</span>
+              )}
+              {story.source_record_id && (
+                <span>Record ID: {story.source_record_id}</span>
+              )}
+            </div>
+          )}
           <p style={{
             color: 'rgba(255,255,255,0.75)',
             fontSize: '1rem',

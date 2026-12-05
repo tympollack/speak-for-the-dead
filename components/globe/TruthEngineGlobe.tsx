@@ -19,10 +19,16 @@ const GlobeParticles = dynamic(() => import('./GlobeParticles'), { ssr: false })
 /* ── Props ──────────────────────────────────────────────────── */
 interface TruthEngineGlobeProps {
   particles: GlobeParticle[];
+  totalFallenCount?: number;
+  totalSparedCount?: number;
 }
 
 /* ── Component ──────────────────────────────────────────────── */
-export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
+export default function TruthEngineGlobe({
+  particles,
+  totalFallenCount,
+  totalSparedCount,
+}: TruthEngineGlobeProps) {
   const [activeAgency, setActiveAgency] = useState<string | null>(null);
   const [selectedParticle, setSelectedParticle] = useState<{
     id: string;
@@ -31,6 +37,9 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
 
   /* ── Counts ─────────────────────────────────────────────── */
   const { fallenCount, sparedCount } = useMemo(() => {
+    if (totalFallenCount !== undefined && totalSparedCount !== undefined) {
+      return { fallenCount: totalFallenCount, sparedCount: totalSparedCount };
+    }
     let fallen = 0;
     let spared = 0;
     for (const p of particles) {
@@ -41,7 +50,7 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
       }
     }
     return { fallenCount: fallen, sparedCount: spared };
-  }, [particles]);
+  }, [particles, totalFallenCount, totalSparedCount]);
 
   /* ── Pre-fetched Pools & Session Locking ────────────────── */
   const sessionLocks = useRef<Map<number, { id: string; pull_quote: string }>>(new Map());
@@ -66,27 +75,24 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
     }
 
     const supabase = createClient();
-    let fetchedData: any[] | null = null;
     const offset = pageOffset.current * 100;
 
+    let query = supabase
+      .from('unified_stories_pool')
+      .select('id, pull_quote, verification_tier');
+
     if (activeAgency) {
-      const { data } = await supabase
-        .from('stories')
-        .select('id, pull_quote, verification_tier, story_analysis_tags!inner(agency_code)')
-        .eq('moderation_status', 'APPROVED')
-        .eq('story_analysis_tags.agency_code', activeAgency)
-        .order('created_at', { ascending: false })
-        .range(offset, offset + 99);
-      fetchedData = data;
-    } else {
-      const { data } = await supabase
-        .from('stories')
-        .select('id, pull_quote, verification_tier')
-        .eq('moderation_status', 'APPROVED')
-        .order('created_at', { ascending: false })
-        .range(offset, offset + 99);
-      fetchedData = data;
+      query = query.contains('agency_codes', [activeAgency]);
     }
+
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .range(offset, offset + 99);
+
+    if (error) {
+      console.error('Failed to fetch unified_stories_pool:', error.message);
+    }
+    const fetchedData = data;
 
     if (fetchedData && fetchedData.length > 0) {
       pageOffset.current += 1;

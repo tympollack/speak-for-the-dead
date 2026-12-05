@@ -19,8 +19,20 @@ const TruthEngineGlobe = dynamic(
 
 interface GlobeSectionProps {
   particles: GlobeParticle[];
+  totalFallenCount?: number;
+  totalSparedCount?: number;
 }
 
-export default function GlobeSection({ particles }: GlobeSectionProps) {
-  return <TruthEngineGlobe particles={particles} />;
+export default function GlobeSection({
+  particles,
+  totalFallenCount,
+  totalSparedCount,
+}: GlobeSectionProps) {
+  return (
+    <TruthEngineGlobe
+      particles={particles}
+      totalFallenCount={totalFallenCount}
+      totalSparedCount={totalSparedCount}
+    />
+  );
 }
