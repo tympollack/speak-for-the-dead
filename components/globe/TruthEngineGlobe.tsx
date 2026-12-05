@@ -29,7 +29,7 @@ export default function TruthEngineGlobe({
   totalFallenCount,
   totalSparedCount,
 }: TruthEngineGlobeProps) {
-  const [activeAgency, setActiveAgency] = useState<string | null>(null);
+  const [activeAgencies, setActiveAgencies] = useState<string[]>([]);
   const [selectedParticle, setSelectedParticle] = useState<{
     id: string;
     pull_quote: string | null;
@@ -57,10 +57,10 @@ export default function TruthEngineGlobe({
   const selectionVersion = useRef(0);
   const supabase = useMemo(() => createClient(), []);
 
-  const handleAgencyFilter = useCallback((agency: string | null) => {
+  const handleAgencyFilter = useCallback((agencies: string[]) => {
     selectionVersion.current += 1;
     setSelectedParticle(null);
-    setActiveAgency(agency);
+    setActiveAgencies(agencies);
   }, []);
 
   const closeSelectedParticle = useCallback(() => {
@@ -72,7 +72,10 @@ export default function TruthEngineGlobe({
     const particle = particles[index];
     if (!particle) return;
 
-    if (activeAgency && !particle.agency_codes.includes(activeAgency)) {
+    if (
+      activeAgencies.length > 0 &&
+      !particle.agency_codes.some((code) => activeAgencies.includes(code))
+    ) {
       closeSelectedParticle();
       return;
     }
@@ -120,14 +123,14 @@ export default function TruthEngineGlobe({
         setSelectedParticle({ id: particle.id, pull_quote: quote });
       }
     });
-  }, [activeAgency, closeSelectedParticle, particles, supabase]);
+  }, [activeAgencies, closeSelectedParticle, particles, supabase]);
 
   return (
     <div style={wrapperStyle}>
       {/* ── HUD overlay ─────────────────────────────────────── */}
       <div style={{ position: 'relative', zIndex: 50, pointerEvents: 'none' }}>
         <GlobeControls
-          activeAgency={activeAgency}
+          activeAgencies={activeAgencies}
           onAgencyFilter={handleAgencyFilter}
           fallenCount={fallenCount}
           sparedCount={sparedCount}
@@ -148,12 +151,12 @@ export default function TruthEngineGlobe({
         <pointLight position={[-5, -5, -5]} intensity={0.6} color="#4CC9F0" />
 
         {/* Globe wire-sphere */}
-        <GlobeWireSphere activeAgency={activeAgency} />
+        <GlobeWireSphere hasActiveFilter={activeAgencies.length > 0} />
 
         {/* Particles */}
         <GlobeParticles
           particles={particles}
-          activeAgency={activeAgency}
+          activeAgencies={activeAgencies}
           onParticleSelect={handleParticleSelect}
         />
 
@@ -215,14 +218,14 @@ export default function TruthEngineGlobe({
 }
 
 /* ── Wire sphere (globe outline) ─────────────────────────────── */
-function GlobeWireSphere({ activeAgency }: { activeAgency: string | null }) {
+function GlobeWireSphere({ hasActiveFilter }: { hasActiveFilter: boolean }) {
   const meshRef = useRef<THREE.Mesh>(null!);
   const materialRef = useRef<THREE.MeshBasicMaterial>(null!);
 
   useFrame(() => {
     // Lerp opacity
     if (materialRef.current) {
-      const targetOpacity = activeAgency ? 0.18 : 0.0;
+      const targetOpacity = hasActiveFilter ? 0.18 : 0.0;
       const currentOpacity = materialRef.current.opacity;
       const deltaO = targetOpacity - currentOpacity;
       if (Math.abs(deltaO) > 0.001) {
@@ -232,7 +235,7 @@ function GlobeWireSphere({ activeAgency }: { activeAgency: string | null }) {
     
     // Lerp position side-by-side
     if (meshRef.current) {
-      const targetX = activeAgency ? -1.0 : 0;
+      const targetX = hasActiveFilter ? -1.0 : 0;
       const currentX = meshRef.current.position.x;
       const deltaX = targetX - currentX;
       if (Math.abs(deltaX) > 0.001) {
@@ -265,13 +268,13 @@ const wrapperStyle: React.CSSProperties = {
 
 const tooltipStyle: React.CSSProperties = {
   position: 'absolute',
-  bottom: '10%',
+  bottom: '92px',
   left: '50%',
   transform: 'translateX(-50%)',
   maxWidth: '520px',
-  width: 'calc(100% - 48px)',
+  width: 'calc(100% - 32px)',
   borderRadius: '20px',
-  padding: '28px 32px',
+  padding: '22px 26px',
   zIndex: 20,
   animation: 'fadeUp 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
   boxShadow: '0 0 60px rgba(255,107,53,0.15), 0 8px 32px rgba(0,0,0,0.6)',

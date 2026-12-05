@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 
 /* ── Types ──────────────────────────────────────────────────── */
 interface GlobeControlsProps {
-  activeAgency: string | null;
-  onAgencyFilter: (agency: string | null) => void;
+  activeAgencies: string[];
+  onAgencyFilter: (agencies: string[]) => void;
   fallenCount: number;
   sparedCount: number;
 }
@@ -38,13 +38,25 @@ function useCountUp(target: number, duration = 1200) {
 
 /* ── Component ──────────────────────────────────────────────── */
 export default function GlobeControls({
-  activeAgency,
+  activeAgencies,
   onAgencyFilter,
   fallenCount,
   sparedCount,
 }: GlobeControlsProps) {
   const animFallen = useCountUp(fallenCount);
   const animSpared = useCountUp(sparedCount);
+
+  const handleToggle = (agency: string) => {
+    if (agency === 'ALL') {
+      onAgencyFilter([]);
+      return;
+    }
+    if (activeAgencies.includes(agency)) {
+      onAgencyFilter(activeAgencies.filter((a) => a !== agency));
+    } else {
+      onAgencyFilter([...activeAgencies, agency]);
+    }
+  };
 
   return (
     <div style={overlayStyle} aria-label="Globe controls">
@@ -77,15 +89,15 @@ export default function GlobeControls({
         <div style={pillRowStyle} role="group" aria-label="Filter by agency">
           {AGENCIES.map((agency) => {
             const isActive =
-              agency === 'ALL' ? activeAgency === null : activeAgency === agency;
+              agency === 'ALL'
+                ? activeAgencies.length === 0
+                : activeAgencies.includes(agency);
             return (
               <AgencyPill
                 key={agency}
                 label={agency}
                 active={isActive}
-                onClick={() =>
-                  onAgencyFilter(agency === 'ALL' ? null : agency)
-                }
+                onClick={() => handleToggle(agency)}
               />
             );
           })}
@@ -111,7 +123,7 @@ function AgencyPill({
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: '6px 18px',
+    padding: '5px 14px',
     borderRadius: '100px',
     fontSize: '0.7rem',
     fontWeight: 700,
@@ -244,16 +256,13 @@ const subtitleStyle: React.CSSProperties = {
 };
 
 const pillRowWrapStyle: React.CSSProperties = {
-  overflowX: 'auto',
-  WebkitOverflowScrolling: 'touch',
-  scrollbarWidth: 'none',
   pointerEvents: 'auto',
   paddingBottom: '4px',
 };
 
 const pillRowStyle: React.CSSProperties = {
   display: 'flex',
-  gap: '8px',
+  flexWrap: 'wrap',
+  gap: '6px',
   padding: '0 2px',
-  width: 'max-content',
 };

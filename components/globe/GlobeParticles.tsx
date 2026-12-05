@@ -14,7 +14,7 @@ export interface GlobeParticle {
 
 interface GlobeParticlesProps {
   particles: GlobeParticle[];
-  activeAgency: string | null;
+  activeAgencies: string[];
   onParticleSelect: (index: number) => void;
 }
 
@@ -84,7 +84,7 @@ function createParticleTexture(): THREE.CanvasTexture | null {
 /* ── Component ──────────────────────────────────────────────── */
 export default function GlobeParticles({
   particles,
-  activeAgency,
+  activeAgencies,
   onParticleSelect,
 }: GlobeParticlesProps) {
   const { camera, gl } = useThree();
@@ -93,6 +93,8 @@ export default function GlobeParticles({
   const targetRef = useRef<Float32Array>(new Float32Array(0));
 
   const count = particles.length;
+  const activeAgencySet = useMemo(() => new Set(activeAgencies), [activeAgencies]);
+  const hasAgencyFilter = activeAgencySet.size > 0;
 
   /* ── Scattered positions (stable, index-seeded) ─────────── */
   const scatteredPositions = useMemo<Float32Array>(() => {
@@ -115,12 +117,12 @@ export default function GlobeParticles({
 
   /* ── Clustered positions (agency filter active) ──────────── */
   const clusteredPositions = useMemo<Float32Array>(() => {
-    if (!activeAgency) return scatteredPositions;
+    if (!hasAgencyFilter) return scatteredPositions;
 
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const p = particles[i];
-      const matches = p.agency_codes.includes(activeAgency);
+      const matches = p.agency_codes.some((code) => activeAgencySet.has(code));
       const rand = seededRandom(i * 31337 + 13);
       const [bx, by, bz] = randomSpherePoint(rand);
 
@@ -142,24 +144,24 @@ export default function GlobeParticles({
       }
     }
     return arr;
-  }, [activeAgency, count, particles, scatteredPositions]);
+  }, [activeAgencySet, count, hasAgencyFilter, particles, scatteredPositions]);
 
   /* ── Target Opacities ────────────────────────────────────── */
   const targetOpacities = useMemo<Float32Array>(() => {
     const arr = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       const p = particles[i];
-      if (!activeAgency) {
+      if (!hasAgencyFilter) {
         // Keep additive opacity balanced so dense fields stay starry without blowing out.
         arr[i] = p.outcome_type === 0 ? 0.92 : 0.58;
       } else {
-        const matches = p.agency_codes.includes(activeAgency);
+        const matches = p.agency_codes.some((code) => activeAgencySet.has(code));
         // Full intensity on the filtered column; subtle ghost on the background sphere.
         arr[i] = matches ? 1.0 : 0.03;
       }
     }
     return arr;
-  }, [activeAgency, count, particles]);
+  }, [activeAgencySet, count, hasAgencyFilter, particles]);
 
   /* ── Colors ─────────────────────────────────────────────── */
   const colors = useMemo<Float32Array>(() => {
@@ -178,24 +180,26 @@ export default function GlobeParticles({
 
   /* ── Density-scaled point size & circular sprite ─────────── */
   const matchedCount = useMemo(() => {
-    if (!activeAgency) return count;
+    if (!hasAgencyFilter) return count;
     let matches = 0;
     for (let i = 0; i < count; i++) {
-      if (particles[i].agency_codes.includes(activeAgency)) matches++;
+      if (particles[i].agency_codes.some((code) => activeAgencySet.has(code))) {
+        matches++;
+      }
     }
     return matches;
-  }, [activeAgency, count, particles]);
+  }, [activeAgencySet, count, hasAgencyFilter, particles]);
 
   const pointSize = useMemo(() => {
     if (count <= 0) return 0.035;
-    if (activeAgency) {
+    if (hasAgencyFilter) {
       return Math.max(
         0.02,
         Math.min(0.038, 1.25 / Math.sqrt(Math.max(matchedCount, 1))),
       );
     }
     return Math.max(0.015, Math.min(0.035, 1.5 / Math.sqrt(count)));
-  }, [activeAgency, count, matchedCount]);
+  }, [count, hasAgencyFilter, matchedCount]);
 
   const particleTexture = useMemo(() => createParticleTexture(), []);
   useEffect(() => {
@@ -330,7 +334,12 @@ export default function GlobeParticles({
         if (hit.index === undefined) continue;
         const p = particles[hit.index];
         if (!p) continue;
-        if (activeAgency && !p.agency_codes.includes(activeAgency)) continue;
+        if (
+          hasAgencyFilter &&
+          !p.agency_codes.some((code) => activeAgencySet.has(code))
+        ) {
+          continue;
+        }
 
         particleWorldPos
           .fromBufferAttribute(posAttr, hit.index)
@@ -454,7 +463,7 @@ export default function GlobeParticles({
       canvas.removeEventListener('pointerleave', clearHover);
       clearHover();
     };
-  }, [activeAgency, camera, gl, onParticleSelect, particles, pointSize]);
+  }, [activeAgencySet, camera, gl, hasAgencyFilter, onParticleSelect, particles, pointSize]);
 
   if (count === 0) return null;
 
