@@ -49,10 +49,10 @@ function outcomeColor(
   const boost = is_anchor ? 1.15 : 1.0;
   if (outcome_type === 0) {
     // Fallen (FATALITY/INJURY/ILLNESS) -> Warm Red/Orange
-    return [1.0 * boost, 0.38 * boost, 0.14 * boost];
+    return [1.0 * boost, 0.42 * boost, 0.16 * boost];
   } else {
     // Spared (SPARED/NEAR_MISS) -> Cool Blue/Cyan
-    return [0.2 * boost, 0.65 * boost, 0.88 * boost];
+    return [0.24 * boost, 0.76 * boost, 0.96 * boost];
   }
 }
 
@@ -149,14 +149,13 @@ export default function GlobeParticles({
     const arr = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       const p = particles[i];
-      // Keep additive opacity moderate so dense particle counts don't clip to white;
-      // let Fallen embers read slightly stronger than the larger Spared field.
-      const baseAlpha = p.outcome_type === 0 ? 0.78 : 0.42;
       if (!activeAgency) {
-        arr[i] = baseAlpha;
+        // Keep additive opacity balanced so dense fields stay starry without blowing out.
+        arr[i] = p.outcome_type === 0 ? 0.92 : 0.58;
       } else {
         const matches = p.agency_codes.includes(activeAgency);
-        arr[i] = matches ? baseAlpha : 0.06;
+        // Full intensity on the filtered column; subtle ghost on the background sphere.
+        arr[i] = matches ? 1.0 : 0.03;
       }
     }
     return arr;
@@ -172,16 +171,31 @@ export default function GlobeParticles({
       arr[i * 4]     = Math.min(r, 1.0);
       arr[i * 4 + 1] = Math.min(g, 1.0);
       arr[i * 4 + 2] = Math.min(b, 1.0);
-      arr[i * 4 + 3] = p.outcome_type === 0 ? 0.78 : 0.42; // Initial alpha
+      arr[i * 4 + 3] = p.outcome_type === 0 ? 0.92 : 0.58; // Initial alpha
     }
     return arr;
   }, [count, particles]);
 
   /* ── Density-scaled point size & circular sprite ─────────── */
+  const matchedCount = useMemo(() => {
+    if (!activeAgency) return count;
+    let matches = 0;
+    for (let i = 0; i < count; i++) {
+      if (particles[i].agency_codes.includes(activeAgency)) matches++;
+    }
+    return matches;
+  }, [activeAgency, count, particles]);
+
   const pointSize = useMemo(() => {
     if (count <= 0) return 0.035;
-    return Math.max(0.013, Math.min(0.035, 1.3 / Math.sqrt(count)));
-  }, [count]);
+    if (activeAgency) {
+      return Math.max(
+        0.02,
+        Math.min(0.038, 1.25 / Math.sqrt(Math.max(matchedCount, 1))),
+      );
+    }
+    return Math.max(0.015, Math.min(0.035, 1.5 / Math.sqrt(count)));
+  }, [activeAgency, count, matchedCount]);
 
   const particleTexture = useMemo(() => createParticleTexture(), []);
   useEffect(() => {

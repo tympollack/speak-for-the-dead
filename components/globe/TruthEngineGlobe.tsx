@@ -171,9 +171,9 @@ export default function TruthEngineGlobe({
         {/* Post-processing */}
         <EffectComposer>
           <Bloom
-            luminanceThreshold={0.45}
-            luminanceSmoothing={0.7}
-            intensity={0.65}
+            luminanceThreshold={0.32}
+            luminanceSmoothing={0.75}
+            intensity={0.95}
             resolutionScale={0.5}
           />
         </EffectComposer>
@@ -222,7 +222,7 @@ function GlobeWireSphere({ activeAgency }: { activeAgency: string | null }) {
   useFrame(() => {
     // Lerp opacity
     if (materialRef.current) {
-      const targetOpacity = activeAgency ? 0.12 : 0.0;
+      const targetOpacity = activeAgency ? 0.18 : 0.0;
       const currentOpacity = materialRef.current.opacity;
       const deltaO = targetOpacity - currentOpacity;
       if (Math.abs(deltaO) > 0.001) {
