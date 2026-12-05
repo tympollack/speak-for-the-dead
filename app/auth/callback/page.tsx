@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { AUTH_STATE_COOKIE, getSafeNextPath } from '@/lib/auth/hub';
+import { AUTH_STATE_COOKIE, getCallbackReturnParams, getSafeNextPath } from '@/lib/auth/hub';
 
 function readAndClearAuthState(): string | null {
   const prefix = `${AUTH_STATE_COOKIE}=`;
@@ -26,11 +26,16 @@ export default function AuthCallbackPage() {
 
     const completeSignIn = async () => {
       const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      const query = new URLSearchParams(window.location.search);
+      const returnParams = getCallbackReturnParams(
+        window.location.search,
+        params,
+        window.location.origin,
+        window.location.pathname,
+      );
       const accessToken = params.get('access_token');
       const refreshToken = params.get('refresh_token');
-      const nextPath = getSafeNextPath(query.get('next'), window.location.origin);
-      const returnedState = query.get('state');
+      const nextPath = getSafeNextPath(returnParams.get('next'), window.location.origin);
+      const returnedState = returnParams.get('state');
       const expectedState = readAndClearAuthState();
 
       window.history.replaceState(null, '', window.location.pathname);
@@ -40,12 +45,20 @@ export default function AuthCallbackPage() {
         return;
       }
 
+      const supabase = createClient();
+
       if (!accessToken || !refreshToken) {
-        setMessage('Sign-in could not be completed. Please return home and try again.');
+        // Hub returns *.sunshade.icu targets without tokens; a shared session cookie may already exist.
+        const { data: { user } } = await supabase.auth.getUser();
+        if (cancelled) return;
+        if (user) {
+          router.replace(nextPath);
+        } else {
+          setMessage('Sign-in could not be completed. Please return home and try again.');
+        }
         return;
       }
 
-      const supabase = createClient();
       const { error } = await supabase.auth.setSession({
         access_token: accessToken,
         refresh_token: refreshToken,

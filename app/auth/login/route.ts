@@ -25,7 +25,7 @@ export function GET(request: NextRequest) {
   callbackUrl.searchParams.set('state', state);
 
   const response = NextResponse.redirect(
-    `${getHubUrl()}/auth?redirectTo=${encodeURIComponent(callbackUrl.toString())}`,
+    `${getHubUrl()}/login?redirectTo=${encodeURIComponent(callbackUrl.toString())}`,
   );
   response.cookies.set(AUTH_STATE_COOKIE, state, {
     path: '/auth/callback',
