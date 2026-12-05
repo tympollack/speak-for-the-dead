@@ -24,6 +24,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z, ZodError } from 'zod';
 import { createClient as createSupabaseAdminClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { createClient } from '@/lib/supabase/server';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -120,6 +121,16 @@ const UploadTokenRequestSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: 'unauthorized', message: 'Please sign in before submitting a story.' },
+      { status: 401 },
+    );
+  }
+
   // ── 1. Parse & validate request ─────────────────────────────────────────
   let body: unknown;
   try {
