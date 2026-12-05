@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic';
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createClient, reconcileLegacyHostAuthCookies } from '@/lib/supabase/client';
 import { AUTH_STATE_COOKIE, getCallbackReturnParams, getSafeNextPath } from '@/lib/auth/hub';
 
 function readAndClearAuthState(): string | null {
@@ -46,6 +46,9 @@ export default function AuthCallbackPage() {
         setMessage('Sign-in could not be verified. Please return home and try again.');
         return;
       }
+
+      // Clear any stale legacy host-only auth cookie before reading the shared Hub session.
+      reconcileLegacyHostAuthCookies({ forceClearHostOnly: true });
 
       const supabase = await createClient();
 

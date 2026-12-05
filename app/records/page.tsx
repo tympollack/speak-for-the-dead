@@ -35,6 +35,7 @@ export default async function RecordsPage() {
           count: 'exact',
         })
         .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
         .range(0, 49),
     ]);
 
