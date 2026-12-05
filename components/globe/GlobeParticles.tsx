@@ -267,22 +267,50 @@ export default function GlobeParticles({
   useEffect(() => {
     const canvas = gl.domElement;
     const particleRaycaster = new THREE.Raycaster();
+    const particleWorldPos = new THREE.Vector3();
+    const particleViewPos = new THREE.Vector3();
+    const projectedPoint = new THREE.Vector3();
 
     if (particleRaycaster.params.Points) {
-      particleRaycaster.params.Points.threshold = 0.05;
+      // Coarse raycast radius; exact sprite-size check happens per candidate below.
+      particleRaycaster.params.Points.threshold = Math.max(pointSize, 0.05);
     }
 
-    const hitTestParticle = (clientX: number, clientY: number) => {
+    const hitTestParticle = (
+      clientX: number,
+      clientY: number,
+      pointerType: string,
+    ) => {
       if (!pointsRef.current) return null;
       const rect = canvas.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
+
+      pointsRef.current.updateMatrixWorld();
+      camera.updateMatrixWorld();
+
+      const posAttr = pointsRef.current.geometry.getAttribute('position') as
+        | THREE.BufferAttribute
+        | undefined;
+      if (!posAttr) return null;
 
       const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
 
       particleRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
       const hits = particleRaycaster.intersectObject(pointsRef.current);
-      let best: THREE.Intersection | null = null;
+
+      const halfTan =
+        camera instanceof THREE.PerspectiveCamera
+          ? Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5))
+          : null;
+      const touchMarginPx = pointerType === 'touch' ? 10 : 1.5;
+
+      let best: {
+        index: number;
+        directHit: boolean;
+        pixelDist: number;
+        camDist: number;
+      } | null = null;
 
       for (const hit of hits) {
         if (hit.index === undefined) continue;
@@ -290,14 +318,46 @@ export default function GlobeParticles({
         if (!p) continue;
         if (activeAgency && !p.agency_codes.includes(activeAgency)) continue;
 
-        const rayDistance = hit.distanceToRay ?? 0;
-        const bestRayDistance = best?.distanceToRay ?? 0;
+        particleWorldPos
+          .fromBufferAttribute(posAttr, hit.index)
+          .applyMatrix4(pointsRef.current.matrixWorld);
+        particleViewPos
+          .copy(particleWorldPos)
+          .applyMatrix4(camera.matrixWorldInverse);
+        if (particleViewPos.z >= 0) continue;
+
+        const viewDepth = -particleViewPos.z;
+        projectedPoint.copy(particleWorldPos).project(camera);
+        const pxX = rect.left + (projectedPoint.x + 1) * 0.5 * rect.width;
+        const pxY = rect.top + (-projectedPoint.y + 1) * 0.5 * rect.height;
+        const pixelDist = Math.hypot(clientX - pxX, clientY - pxY);
+
+        const spriteRadiusPx =
+          halfTan !== null
+            ? (pointSize * 0.5 * rect.height) / (2 * viewDepth * halfTan)
+            : 0;
+
+        if (halfTan !== null) {
+          if (pixelDist > spriteRadiusPx + touchMarginPx) continue;
+        } else if ((hit.distanceToRay ?? 0) > pointSize * 0.5) {
+          continue;
+        }
+
+        const directHit = halfTan !== null ? pixelDist <= spriteRadiusPx : true;
+
         if (
           !best ||
-          rayDistance < bestRayDistance ||
-          (rayDistance === bestRayDistance && hit.distance < best.distance)
+          (directHit && !best.directHit) ||
+          (directHit === best.directHit &&
+            (pixelDist < best.pixelDist ||
+              (pixelDist === best.pixelDist && hit.distance < best.camDist)))
         ) {
-          best = hit;
+          best = {
+            index: hit.index,
+            directHit,
+            pixelDist,
+            camDist: hit.distance,
+          };
         }
       }
 
@@ -323,7 +383,7 @@ export default function GlobeParticles({
       if (now - lastRaycast.current < 100) return;
       lastRaycast.current = now;
 
-      const idx = hitTestParticle(e.clientX, e.clientY);
+      const idx = hitTestParticle(e.clientX, e.clientY, e.pointerType);
       if (idx !== null) {
         document.body.style.cursor = 'pointer';
         if (hoverTimer.current) clearTimeout(hoverTimer.current);
@@ -355,7 +415,7 @@ export default function GlobeParticles({
       const elapsed = performance.now() - start.time;
       if (movement > 8 || elapsed > 700) return;
 
-      const idx = hitTestParticle(e.clientX, e.clientY);
+      const idx = hitTestParticle(e.clientX, e.clientY, e.pointerType);
       if (idx !== null) {
         if (hoverTimer.current) clearTimeout(hoverTimer.current);
         onParticleSelect(idx);
@@ -380,7 +440,7 @@ export default function GlobeParticles({
       canvas.removeEventListener('pointerleave', clearHover);
       clearHover();
     };
-  }, [activeAgency, camera, gl, onParticleSelect, particles]);
+  }, [activeAgency, camera, gl, onParticleSelect, particles, pointSize]);
 
   if (count === 0) return null;
 
