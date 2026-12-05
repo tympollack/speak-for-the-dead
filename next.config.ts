@@ -1,8 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Transpile Three.js ecosystem packages — required for Next.js 16 App Router
+  // Transpile Three.js and Digital Canopy ecosystem packages — required for Next.js 16 App Router
   transpilePackages: [
+    "@digitalcanopy/supabase",
+    "@digitalcanopy/ui",
     "three",
     "@react-three/fiber",
     "@react-three/drei",
@@ -19,6 +21,7 @@ const nextConfig: NextConfig = {
       // Mock the `canvas` package server-side so Three.js doesn't attempt
       // to import a DOM API that doesn't exist in Node.js.
       canvas: "./lib/empty-module.js",
+      "react-native": "react-native-web",
     },
     rules: {
       // Treat GLSL/WGSL shader files as raw text strings.

@@ -1,30 +1,49 @@
 /**
  * client.ts
  *
- * Browser-side Supabase client factory using @supabase/ssr.
+ * Browser-side Supabase client factory backed by @digitalcanopy/supabase.
  *
- * Usage (React component or client-side hook):
- *   import { createClient } from '@/lib/supabase/client';
- *   const supabase = createClient();
+ * Inherits shared .sunshade.icu cross-subdomain SSO cookie handling from
+ * @digitalcanopy/supabase while scoping PostgREST table/RPC calls to the
+ * `speak_for_the_dead` schema.
  *
- * This client uses the public anon key only — it is safe to include in
- * browser bundles.  Row-Level Security policies on the database enforce
- * access control.  Never use the service role key here.
+ * Loaded lazily inside `createClient()` so static/SSR build phases without
+ * runtime NEXT_PUBLIC_SUPABASE_* environment variables do not fail module evaluation.
  */
 
-import { createBrowserClient } from '@supabase/ssr';
+type SharedSupabaseModule = typeof import('@digitalcanopy/supabase');
+type SharedSupabaseClient = SharedSupabaseModule['supabase'];
+type ScopedPostgrestClient = ReturnType<SharedSupabaseClient['schema']>;
+
+export interface SftdBrowserClient {
+  auth: SharedSupabaseClient['auth'];
+  storage: SharedSupabaseClient['storage'];
+  functions: SharedSupabaseClient['functions'];
+  schema: SharedSupabaseClient['schema'];
+  from: ScopedPostgrestClient['from'];
+  rpc: ScopedPostgrestClient['rpc'];
+}
+
+let cachedClient: SftdBrowserClient | null = null;
 
 /**
- * Returns a Supabase browser client configured with the public project URL
- * and anon key.  Call this inside components or hooks — not at module scope —
- * so that the instance is created after environment variables are available.
+ * Returns the browser Supabase client configured via @digitalcanopy/supabase
+ * and scoped to the `speak_for_the_dead` database schema.
  */
-export function createClient() {
-  return createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      db: { schema: 'speak_for_the_dead' }
-    }
-  );
+export async function createClient(): Promise<SftdBrowserClient> {
+  if (cachedClient) return cachedClient;
+
+  const { supabase } = await import('@digitalcanopy/supabase');
+  const scoped = supabase.schema('speak_for_the_dead');
+
+  cachedClient = {
+    auth: supabase.auth,
+    storage: supabase.storage,
+    functions: supabase.functions,
+    schema: supabase.schema.bind(supabase),
+    from: scoped.from.bind(scoped),
+    rpc: scoped.rpc.bind(scoped),
+  };
+
+  return cachedClient;
 }

@@ -2,6 +2,11 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import {
+  AtmosphericBadge,
+  GlassCard,
+  ProgressBar,
+} from '@/components/canopy/primitives';
 import ShareButton from './ShareButton';
 
 interface StoryPageProps {
@@ -161,31 +166,35 @@ export default async function StoryPage({ params }: StoryPageProps) {
       <div style={{ height: '3px', background: `linear-gradient(90deg, transparent, ${accentColor}, transparent)` }} />
 
       {/* Nav */}
-      <nav style={{ maxWidth: '760px', margin: '0 auto', padding: '24px 0' }}>
-        <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'rgba(255,255,255,0.4)', textDecoration: 'none', fontSize: '0.875rem', letterSpacing: '0.05em' }}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+      <nav aria-label="Breadcrumb" style={{ maxWidth: '760px', margin: '0 auto', padding: '20px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
+        <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minHeight: '36px', color: 'rgba(255,255,255,0.7)', textDecoration: 'none', fontSize: '0.875rem', letterSpacing: '0.05em' }}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
             <path d="M9 12L4 7l5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           Speak for the Dead
         </Link>
+        <Link href="/records" style={{ display: 'inline-flex', alignItems: 'center', minHeight: '36px', color: '#67E8F9', textDecoration: 'none', fontSize: '0.85rem', letterSpacing: '0.04em' }}>
+          Browse all records →
+        </Link>
       </nav>
 
       {/* Story card */}
+      <main>
       <article style={{ maxWidth: '760px', margin: '0 auto' }}>
 
         {/* Verification badge */}
         {story.verification_tier === 'ANCHOR' && (
-          <div style={{
-            display: 'inline-flex', alignItems: 'center', gap: '6px',
-            padding: '5px 14px', borderRadius: '99px',
-            border: '1px solid var(--color-cool-primary, #4CC9F0)',
-            color: 'var(--color-cool-primary, #4CC9F0)',
-            fontSize: '0.78rem', fontWeight: 500, letterSpacing: '0.05em',
-            marginBottom: '24px',
-          }}>
-            {story.is_federal_record
-              ? `⚓ Federal Record · ${story.source_agency_label}`
-              : '⚓ Anchor Story · Document Verified'}
+          <div style={{ marginBottom: '24px' }}>
+            <AtmosphericBadge
+              variant="telemetry"
+              statusDot
+              size="md"
+              label={
+                story.is_federal_record
+                  ? `⚓ Federal Record · ${story.source_agency_label}`
+                  : '⚓ Anchor Story · Document Verified'
+              }
+            />
           </div>
         )}
 
@@ -206,28 +215,19 @@ export default async function StoryPage({ params }: StoryPageProps) {
         {/* Meta badges row */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginBottom: '32px' }}>
           {/* Outcome */}
-          <span style={{
-            padding: '5px 14px', borderRadius: '99px',
-            background: isSpared ? 'rgba(76,201,240,0.1)' : 'rgba(255,107,53,0.1)',
-            border: `1px solid ${accentColor}`,
-            color: accentColor, fontSize: '0.8rem', fontWeight: 600, letterSpacing: '0.05em',
-          }}>
-            {story.incident_outcome.replace('_', ' ')}
-          </span>
+          <AtmosphericBadge
+            variant={isSpared ? 'telemetry' : story.incident_outcome === 'FATALITY' ? 'error' : 'core'}
+            size="md"
+            label={story.incident_outcome.replace('_', ' ')}
+          />
 
           {/* Agencies */}
           {agencies.map((a) => (
-            <span key={a} style={{
-              padding: '5px 14px', borderRadius: '99px',
-              border: '1px solid rgba(255,255,255,0.12)',
-              color: 'rgba(255,255,255,0.5)', fontSize: '0.78rem',
-            }}>
-              {a}
-            </span>
+            <AtmosphericBadge key={a} variant="neutral" size="sm" label={a} />
           ))}
 
           {/* Date */}
-          <span style={{ color: 'rgba(255,255,255,0.3)', fontSize: '0.8rem', marginLeft: 'auto' }}>
+          <span style={{ color: 'rgba(255,255,255,0.68)', fontSize: '0.8rem', marginLeft: 'auto' }}>
             {formattedDate}
           </span>
         </div>
@@ -236,27 +236,37 @@ export default async function StoryPage({ params }: StoryPageProps) {
         {story.preventability_score != null && (
           <div style={{ marginBottom: '36px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <span style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem', letterSpacing: '0.04em' }}>PREVENTABILITY</span>
-              <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.8rem', fontWeight: 600 }}>{story.preventability_score}/10</span>
+              <span style={{ color: 'rgba(255,255,255,0.68)', fontSize: '0.8rem', letterSpacing: '0.04em' }}>PREVENTABILITY</span>
+              <span style={{ color: 'rgba(255,255,255,0.85)', fontSize: '0.8rem', fontWeight: 600 }}>{story.preventability_score}/10</span>
             </div>
-            <div style={{ height: '4px', background: 'rgba(255,255,255,0.07)', borderRadius: '2px', overflow: 'hidden' }}>
-              <div style={{
-                height: '100%', borderRadius: '2px',
-                width: `${(story.preventability_score / 10) * 100}%`,
-                background: `linear-gradient(90deg, ${accentColor}, ${isSpared ? '#4CC9F0' : '#C1121F'})`,
-                transition: 'width 1s ease',
-              }} />
-            </div>
+            <ProgressBar
+              size="sm"
+              total={10}
+              showTooltips={false}
+              segments={[
+                {
+                  id: 'preventability',
+                  label: 'Preventability',
+                  value: story.preventability_score,
+                  color: isSpared ? '#4CC9F0' : '#FF6B35',
+                },
+              ]}
+            />
           </div>
         )}
 
         {/* Narrative */}
-        <div className="glass" style={{
-          padding: '32px',
-          borderRadius: '16px',
-          marginBottom: '32px',
-        }}>
-          <h2 style={{ color: 'rgba(255,255,255,0.35)', fontSize: '0.75rem', letterSpacing: '0.1em', marginBottom: '20px' }}>
+        <GlassCard
+          variant="default"
+          padding="lg"
+          style={{
+            borderRadius: 16,
+            marginBottom: 32,
+            backgroundColor: 'rgba(19, 19, 26, 0.72)',
+            borderColor: 'rgba(255, 255, 255, 0.1)',
+          }}
+        >
+          <h2 style={{ color: 'rgba(255,255,255,0.68)', fontSize: '0.75rem', letterSpacing: '0.1em', marginBottom: '20px' }}>
             {story.is_federal_record ? 'INCIDENT RECORD' : 'THEIR STORY'}
           </h2>
           {story.is_federal_record && (story.employer_or_manufacturer || story.source_record_id) && (
@@ -265,7 +275,7 @@ export default async function StoryPage({ params }: StoryPageProps) {
               flexWrap: 'wrap',
               gap: '16px',
               marginBottom: '16px',
-              color: 'rgba(255,255,255,0.5)',
+              color: 'rgba(255,255,255,0.72)',
               fontSize: '0.85rem',
             }}>
               {story.employer_or_manufacturer && (
@@ -277,7 +287,7 @@ export default async function StoryPage({ params }: StoryPageProps) {
             </div>
           )}
           <p style={{
-            color: 'rgba(255,255,255,0.75)',
+            color: 'rgba(255,255,255,0.85)',
             fontSize: '1rem',
             lineHeight: 1.8,
             margin: 0,
@@ -285,19 +295,25 @@ export default async function StoryPage({ params }: StoryPageProps) {
           }}>
             {story.narrative}
           </p>
-        </div>
+        </GlassCard>
 
         {/* Actions */}
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
           <ShareButton storyId={story.id} />
           <Link href="/submit" style={{
-            color: 'rgba(255,255,255,0.4)', fontSize: '0.875rem',
-            textDecoration: 'underline', textUnderlineOffset: '3px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            minHeight: '36px',
+            color: 'rgba(255,255,255,0.72)',
+            fontSize: '0.875rem',
+            textDecoration: 'underline',
+            textUnderlineOffset: '3px',
           }}>
             Add your own story
           </Link>
         </div>
       </article>
+      </main>
     </div>
   );
 }

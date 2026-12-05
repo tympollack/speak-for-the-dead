@@ -6,9 +6,15 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "ui:audit": "sunshade-ui-audit --routes /,/records,/submit"
   },
   "dependencies": {
+    "@digitalcanopy/analytics": "^0.2.0",
+    "@digitalcanopy/links": "^1.0.1",
+    "@digitalcanopy/supabase": "^0.1.0",
+    "@digitalcanopy/ui": "^0.3.0",
     "@hookform/resolvers": "^5.4.0",
     "@react-spring/three": "^10.1.2",
     "@react-three/drei": "^10.7.7",
@@ -24,16 +30,20 @@
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-hook-form": "^7.81.0",
+    "react-native-web": "^0.21.4",
     "swr": "^2.4.2",
     "three": "^0.185.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/react-native": "^0.72.8",
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5"
   }
 }

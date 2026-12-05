@@ -1,5 +1,6 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, Playfair_Display } from 'next/font/google';
+import AnalyticsProviderWrapper from '@/components/AnalyticsProviderWrapper';
 import './globals.css';
 
 const inter = Inter({
@@ -17,13 +18,19 @@ const playfair = Playfair_Display({
   variable: '--font-playfair-var',
 });
 
+export const viewport: Viewport = {
+  themeColor: '#0A0A0F',
+  colorScheme: 'dark',
+};
+
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://speak.sunshade.icu'),
   title: 'Speak for the Dead | SunShade',
   description: 'The human cost of regulatory failure, in real time.',
   openGraph: {
     title: 'Speak for the Dead | SunShade',
     description: 'The human cost of regulatory failure, in real time.',
-    url: 'https://sunshade.icu',
+    url: 'https://speak.sunshade.icu',
     siteName: 'Speak for the Dead',
     images: [{ url: '/og-image.jpg', width: 1200, height: 630 }],
     locale: 'en_US',
@@ -35,8 +42,6 @@ export const metadata: Metadata = {
     description: 'The human cost of regulatory failure, in real time.',
     images: ['/og-image.jpg'],
   },
-  themeColor: '#0A0A0F',
-  colorScheme: 'dark',
   robots: {
     index: true,
     follow: true,
@@ -59,7 +64,9 @@ export default function RootLayout({
           fontFamily: 'var(--font-inter-var, Inter, system-ui, sans-serif)',
         }}
       >
-        {children}
+        <AnalyticsProviderWrapper>
+          {children}
+        </AnalyticsProviderWrapper>
       </body>
     </html>
   );
