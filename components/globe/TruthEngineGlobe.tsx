@@ -55,26 +55,13 @@ export default function TruthEngineGlobe({
   const quoteCache = useRef<Map<string, string>>(new Map());
   const pendingQuotes = useRef<Map<string, Promise<string>>>(new Map());
   const selectionVersion = useRef(0);
+  const supabase = useMemo(() => createClient(), []);
 
-    const supabase = createClient();
-    const offset = pageOffset.current * 100;
-
-    let query = supabase
-      .from('unified_stories_pool')
-      .select('id, pull_quote, verification_tier');
-
-    if (activeAgency) {
-      query = query.contains('agency_codes', [activeAgency]);
-    }
-
-    const { data, error } = await query
-      .order('created_at', { ascending: false })
-      .range(offset, offset + 99);
-
-    if (error) {
-      console.error('Failed to fetch unified_stories_pool:', error.message);
-    }
-    const fetchedData = data;
+  const handleAgencyFilter = useCallback((agency: string | null) => {
+    selectionVersion.current += 1;
+    setSelectedParticle(null);
+    setActiveAgency(agency);
+  }, []);
 
   const closeSelectedParticle = useCallback(() => {
     selectionVersion.current += 1;
@@ -106,10 +93,9 @@ export default function TruthEngineGlobe({
         let quote = 'A story from Speak for the Dead.';
         try {
           const { data, error } = await supabase
-            .from('stories')
+            .from('unified_stories_pool')
             .select('pull_quote')
             .eq('id', particle.id)
-            .eq('moderation_status', 'APPROVED')
             .maybeSingle();
 
           if (error) {

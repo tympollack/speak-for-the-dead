@@ -14,6 +14,7 @@ const MAX_FALLEN_SAMPLE = 5000;
 const PAGE_SIZE = 1000;
 
 interface SkeletonRow {
+  id: string;
   outcome_type: number;
   is_anchor: boolean | null;
   agency_codes: string[] | null;
@@ -33,7 +34,7 @@ async function fetchOutcomePages(
       const to = Math.min((i + 1) * PAGE_SIZE - 1, targetCount - 1);
       return supabase
         .from('unified_globe_skeleton')
-        .select('outcome_type, is_anchor, agency_codes')
+        .select('id, outcome_type, is_anchor, agency_codes')
         .eq('outcome_type', outcomeType)
         .order('id', { ascending: true })
         .range(from, to);
@@ -95,6 +96,7 @@ export default async function HomePage() {
       <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
         <GlobeSection
           particles={particles.map((p) => ({
+            id: String(p.id),
             outcome_type: p.outcome_type === 0 ? 0 : 1,
             is_anchor: !!p.is_anchor,
             agency_codes: Array.isArray(p.agency_codes) ? p.agency_codes : [],
