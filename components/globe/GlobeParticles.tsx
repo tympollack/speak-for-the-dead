@@ -273,6 +273,10 @@ export default function GlobeParticles({
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
+      if (e.buttons !== 0) {
+        clearHover();
+        return;
+      }
 
       const now = performance.now();
       if (now - lastRaycast.current < 100) return;
@@ -292,6 +296,7 @@ export default function GlobeParticles({
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      clearHover();
       pointerStart.current = {
         x: e.clientX,
         y: e.clientY,
