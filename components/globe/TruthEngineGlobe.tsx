@@ -19,11 +19,16 @@ const GlobeParticles = dynamic(() => import('./GlobeParticles'), { ssr: false })
 /* ── Props ──────────────────────────────────────────────────── */
 interface TruthEngineGlobeProps {
   particles: GlobeParticle[];
+  totalFallenCount?: number;
+  totalSparedCount?: number;
 }
 
 /* ── Component ──────────────────────────────────────────────── */
-export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
-  const supabase = useMemo(() => createClient(), []);
+export default function TruthEngineGlobe({
+  particles,
+  totalFallenCount,
+  totalSparedCount,
+}: TruthEngineGlobeProps) {
   const [activeAgency, setActiveAgency] = useState<string | null>(null);
   const [selectedParticle, setSelectedParticle] = useState<{
     id: string;
@@ -32,6 +37,9 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
 
   /* ── Counts ─────────────────────────────────────────────── */
   const { fallenCount, sparedCount } = useMemo(() => {
+    if (totalFallenCount !== undefined && totalSparedCount !== undefined) {
+      return { fallenCount: totalFallenCount, sparedCount: totalSparedCount };
+    }
     let fallen = 0;
     let spared = 0;
     for (const p of particles) {
@@ -42,11 +50,12 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
       }
     }
     return { fallenCount: fallen, sparedCount: spared };
-  }, [particles]);
+  }, [particles, totalFallenCount, totalSparedCount]);
 
   const quoteCache = useRef<Map<string, string>>(new Map());
   const pendingQuotes = useRef<Map<string, Promise<string>>>(new Map());
   const selectionVersion = useRef(0);
+  const supabase = useMemo(() => createClient(), []);
 
   const handleAgencyFilter = useCallback((agency: string | null) => {
     selectionVersion.current += 1;
@@ -84,10 +93,9 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         let quote = 'A story from Speak for the Dead.';
         try {
           const { data, error } = await supabase
-            .from('stories')
+            .from('unified_stories_pool')
             .select('pull_quote')
             .eq('id', particle.id)
-            .eq('moderation_status', 'APPROVED')
             .maybeSingle();
 
           if (error) {
