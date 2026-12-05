@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useRef, useCallback } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { createClient } from '@/lib/supabase/client';
 import { OrbitControls } from '@react-three/drei';
@@ -23,10 +23,11 @@ interface TruthEngineGlobeProps {
 
 /* ── Component ──────────────────────────────────────────────── */
 export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
+  const supabase = useMemo(() => createClient(), []);
   const [activeAgency, setActiveAgency] = useState<string | null>(null);
   const [selectedParticle, setSelectedParticle] = useState<{
     id: string;
-    pull_quote: string;
+    pull_quote: string | null;
   } | null>(null);
 
   /* ── Counts ─────────────────────────────────────────────── */
@@ -43,105 +44,75 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
     return { fallenCount: fallen, sparedCount: spared };
   }, [particles]);
 
-  /* ── Pre-fetched Pools & Session Locking ────────────────── */
-  const sessionLocks = useRef<Map<number, { id: string; pull_quote: string }>>(new Map());
-  const anchorPool = useRef<{ id: string; pull_quote: string }[]>([]);
-  const unverifiedPool = useRef<{ id: string; pull_quote: string }[]>([]);
-  
-  const pageOffset = useRef<number>(0);
-  const isFetching = useRef<boolean>(false);
-  const hasMore = useRef<boolean>(true);
+  const quoteCache = useRef<Map<string, string>>(new Map());
+  const pendingQuotes = useRef<Map<string, Promise<string>>>(new Map());
+  const selectionVersion = useRef(0);
 
-  const fetchPool = useCallback(async (isRefill = false) => {
-    if (isFetching.current) return;
-    if (isRefill && !hasMore.current) return;
-    
-    isFetching.current = true;
-    
-    if (!isRefill) {
-      pageOffset.current = 0;
-      hasMore.current = true;
-      anchorPool.current = [];
-      unverifiedPool.current = [];
-    }
+  const handleAgencyFilter = useCallback((agency: string | null) => {
+    selectionVersion.current += 1;
+    setSelectedParticle(null);
+    setActiveAgency(agency);
+  }, []);
 
-    const supabase = createClient();
-    let fetchedData: any[] | null = null;
-    const offset = pageOffset.current * 100;
+  const closeSelectedParticle = useCallback(() => {
+    selectionVersion.current += 1;
+    setSelectedParticle(null);
+  }, []);
 
-    if (activeAgency) {
-      const { data } = await supabase
-        .from('stories')
-        .select('id, pull_quote, verification_tier, story_analysis_tags!inner(agency_code)')
-        .eq('moderation_status', 'APPROVED')
-        .eq('story_analysis_tags.agency_code', activeAgency)
-        .order('created_at', { ascending: false })
-        .range(offset, offset + 99);
-      fetchedData = data;
-    } else {
-      const { data } = await supabase
-        .from('stories')
-        .select('id, pull_quote, verification_tier')
-        .eq('moderation_status', 'APPROVED')
-        .order('created_at', { ascending: false })
-        .range(offset, offset + 99);
-      fetchedData = data;
-    }
+  const handleParticleSelect = useCallback((index: number) => {
+    const particle = particles[index];
+    if (!particle) return;
 
-    if (fetchedData && fetchedData.length > 0) {
-      pageOffset.current += 1;
-      fetchedData.forEach(d => {
-        const item = { id: d.id, pull_quote: d.pull_quote || 'A story from Speak for the Dead.' };
-        if (d.verification_tier === 'ANCHOR') {
-          anchorPool.current.push(item);
-        } else {
-          unverifiedPool.current.push(item);
-        }
-      });
-      // If we got exactly 100, there might be more. If less, we're done.
-      if (fetchedData.length < 100) {
-        hasMore.current = false;
-      }
-    } else {
-      hasMore.current = false;
-    }
-    
-    isFetching.current = false;
-  }, [activeAgency]);
-
-  // Load initial chunks on mount or agency filter change
-  useEffect(() => {
-    fetchPool(false);
-  }, [fetchPool]);
-
-  const handleParticleHover = useCallback((index: number, is_anchor: boolean) => {
-    // 1. Check if already session locked
-    if (sessionLocks.current.has(index)) {
-      setSelectedParticle(sessionLocks.current.get(index)!);
+    if (activeAgency && !particle.agency_codes.includes(activeAgency)) {
+      closeSelectedParticle();
       return;
     }
 
-    // 2. Otherwise pop from pools (zero network calls)
-    let nextStory = null;
-    if (is_anchor && anchorPool.current.length > 0) {
-      nextStory = anchorPool.current.pop();
-    } else if (unverifiedPool.current.length > 0) {
-      nextStory = unverifiedPool.current.pop();
-    } else if (anchorPool.current.length > 0) {
-      nextStory = anchorPool.current.pop();
+    const version = ++selectionVersion.current;
+    const cachedQuote = quoteCache.current.get(particle.id);
+
+    if (cachedQuote) {
+      setSelectedParticle({ id: particle.id, pull_quote: cachedQuote });
+      return;
     }
 
-    // 3. Lock it permanently for this session
-    if (nextStory) {
-      sessionLocks.current.set(index, nextStory);
-      setSelectedParticle(nextStory);
+    setSelectedParticle({ id: particle.id, pull_quote: null });
+
+    let pendingQuote = pendingQuotes.current.get(particle.id);
+    if (!pendingQuote) {
+      pendingQuote = (async () => {
+        let quote = 'A story from Speak for the Dead.';
+        try {
+          const { data, error } = await supabase
+            .from('stories')
+            .select('pull_quote')
+            .eq('id', particle.id)
+            .eq('moderation_status', 'APPROVED')
+            .maybeSingle();
+
+          if (error) {
+            console.error('[TruthEngineGlobe] Failed to fetch story preview:', error);
+          } else if (data?.pull_quote) {
+            quote = data.pull_quote;
+          }
+        } catch (err) {
+          console.error('[TruthEngineGlobe] Failed to fetch story preview:', err);
+        } finally {
+          pendingQuotes.current.delete(particle.id);
+        }
+
+        quoteCache.current.set(particle.id, quote);
+        return quote;
+      })();
+      pendingQuotes.current.set(particle.id, pendingQuote);
     }
 
-    // 4. Refill trigger
-    if (unverifiedPool.current.length < 15 && hasMore.current) {
-      fetchPool(true);
-    }
-  }, [fetchPool]);
+    void pendingQuote.then((quote) => {
+      if (selectionVersion.current === version) {
+        setSelectedParticle({ id: particle.id, pull_quote: quote });
+      }
+    });
+  }, [activeAgency, closeSelectedParticle, particles, supabase]);
 
   return (
     <div style={wrapperStyle}>
@@ -149,7 +120,7 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
       <div style={{ position: 'relative', zIndex: 50, pointerEvents: 'none' }}>
         <GlobeControls
           activeAgency={activeAgency}
-          onAgencyFilter={setActiveAgency}
+          onAgencyFilter={handleAgencyFilter}
           fallenCount={fallenCount}
           sparedCount={sparedCount}
         />
@@ -175,7 +146,7 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         <GlobeParticles
           particles={particles}
           activeAgency={activeAgency}
-          onParticleHover={handleParticleHover}
+          onParticleSelect={handleParticleSelect}
         />
 
         {/* Camera controls */}
@@ -206,7 +177,9 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         <div style={tooltipStyle} className="glass">
           {/* Quote */}
           <p className="text-playfair" style={quoteStyle}>
-            &ldquo;{selectedParticle.pull_quote}&rdquo;
+            {selectedParticle.pull_quote
+              ? <>&ldquo;{selectedParticle.pull_quote}&rdquo;</>
+              : 'Loading their story…'}
           </p>
 
           {/* Actions */}
@@ -220,7 +193,7 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
             </Link>
             <button
               style={closeStyle}
-              onClick={() => setSelectedParticle(null)}
+              onClick={closeSelectedParticle}
               aria-label="Close"
               id="tooltip-close"
             >

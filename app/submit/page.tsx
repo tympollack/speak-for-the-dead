@@ -1,13 +1,32 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import IntakeForm from '@/components/intake/IntakeForm';
+import { createClient } from '@/lib/supabase/server';
 
 export const metadata: Metadata = {
   title: 'Share a Story | Speak for the Dead',
   description: 'Add your story to Speak for the Dead. Anonymous, respectful, and designed for those who grieve.',
 };
 
-export default function SubmitPage() {
+export default async function SubmitPage() {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    const headerStore = await headers();
+    const forwardedHost = headerStore.get('x-forwarded-host')?.split(',')[0].trim();
+    const host = forwardedHost || headerStore.get('host') || 'localhost:3000';
+    const forwardedProto = headerStore.get('x-forwarded-proto')?.split(',')[0].trim();
+    const proto = forwardedProto || (host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https');
+    const rawHubUrl = process.env.NEXT_PUBLIC_SUNSHADE_HUB_URL || 'https://hub.sunshade.icu';
+    const hubUrl = rawHubUrl.replace(/\/+$/, '');
+    const callbackUrl = encodeURIComponent(`${proto}://${host}/submit`);
+
+    redirect(`${hubUrl}/auth?redirectTo=${callbackUrl}`);
+  }
+
   return (
     <div style={{
       minHeight: '100vh',

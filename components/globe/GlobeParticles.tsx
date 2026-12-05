@@ -1,11 +1,12 @@
 'use client';
 
-import { useMemo, useRef, useEffect, useCallback } from 'react';
+import { useMemo, useRef, useEffect } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 
 /* ── Types ──────────────────────────────────────────────────── */
 export interface GlobeParticle {
+  id: string;
   outcome_type: 0 | 1;
   agency_codes: string[];
   is_anchor: boolean;
@@ -14,7 +15,7 @@ export interface GlobeParticle {
 interface GlobeParticlesProps {
   particles: GlobeParticle[];
   activeAgency: string | null;
-  onParticleHover: (index: number, is_anchor: boolean) => void;
+  onParticleSelect: (index: number) => void;
 }
 
 /* ── Seeded pseudo-random (mulberry32) ──────────────────────── */
@@ -59,9 +60,9 @@ function outcomeColor(
 export default function GlobeParticles({
   particles,
   activeAgency,
-  onParticleHover,
+  onParticleSelect,
 }: GlobeParticlesProps) {
-  const { raycaster, camera, size } = useThree();
+  const { camera, gl } = useThree();
   const pointsRef = useRef<THREE.Points>(null!);
   const positionsRef = useRef<Float32Array>(new Float32Array(0));
   const targetRef = useRef<Float32Array>(new Float32Array(0));
@@ -207,63 +208,119 @@ export default function GlobeParticles({
   });
 
   /* ── Debounced Hover Handling ────────────────────────────── */
-  const hoverTimer = useRef<NodeJS.Timeout | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRaycast = useRef<number>(0);
+  const pointerStart = useRef<{
+    x: number;
+    y: number;
+    pointerId: number;
+    time: number;
+  } | null>(null);
 
   useEffect(() => {
-    const canvas = document.querySelector('canvas');
-    if (!canvas) return;
+    const canvas = gl.domElement;
+    const particleRaycaster = new THREE.Raycaster();
 
-    const onPointerMove = (e: MouseEvent) => {
-      // Throttle raycaster to max once every 100ms
+    if (particleRaycaster.params.Points) {
+      particleRaycaster.params.Points.threshold = 0.05;
+    }
+
+    const hitTestParticle = (clientX: number, clientY: number) => {
+      if (!pointsRef.current) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+
+      const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      particleRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+      const hits = particleRaycaster.intersectObject(pointsRef.current);
+      const idx = hits[0]?.index;
+
+      if (idx === undefined) return null;
+
+      const p = particles[idx];
+      if (!p) return null;
+
+      if (activeAgency && !p.agency_codes.includes(activeAgency)) {
+        return null;
+      }
+
+      return idx;
+    };
+
+    const clearHover = () => {
+      document.body.style.cursor = 'auto';
+      if (hoverTimer.current) {
+        clearTimeout(hoverTimer.current);
+        hoverTimer.current = null;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+
       const now = performance.now();
       if (now - lastRaycast.current < 100) return;
       lastRaycast.current = now;
 
-      if (!pointsRef.current) return;
-      const rect = canvas.getBoundingClientRect();
-      const ndcX = ((e.clientX - rect.left) / size.width) * 2 - 1;
-      const ndcY = -((e.clientY - rect.top) / size.height) * 2 + 1;
-      
-      // Fix massive default threshold to avoid picking on empty space, but keep it large enough to click easily
-      if (raycaster.params.Points) {
-        raycaster.params.Points.threshold = 0.05;
-      }
-      
-      raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-      const hits = raycaster.intersectObject(pointsRef.current);
-      
-      if (hits.length > 0 && hits[0].index !== undefined) {
-        const idx = hits[0].index;
-        const p = particles[idx];
-        
-        // Bail out if we are intersecting an invisible (inactive) dot
-        if (activeAgency && !p.agency_codes.includes(activeAgency)) {
-          document.body.style.cursor = 'auto';
-          if (hoverTimer.current) clearTimeout(hoverTimer.current);
-          return;
-        }
-
-        // Visual blip immediately (pointer cursor)
+      const idx = hitTestParticle(e.clientX, e.clientY);
+      if (idx !== null) {
         document.body.style.cursor = 'pointer';
-        const isAnchor = p.is_anchor;
-
-        // Clear existing debounce
         if (hoverTimer.current) clearTimeout(hoverTimer.current);
-
-        // Wait for mouse to settle
         hoverTimer.current = setTimeout(() => {
-          onParticleHover(idx, isAnchor);
+          onParticleSelect(idx);
         }, 200);
       } else {
-        document.body.style.cursor = 'auto';
-        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        clearHover();
       }
     };
 
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      pointerStart.current = {
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+        time: performance.now(),
+      };
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const start = pointerStart.current;
+      pointerStart.current = null;
+      if (!start || start.pointerId !== e.pointerId) return;
+
+      const movement = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      const elapsed = performance.now() - start.time;
+      if (movement > 8 || elapsed > 700) return;
+
+      const idx = hitTestParticle(e.clientX, e.clientY);
+      if (idx !== null) {
+        if (hoverTimer.current) clearTimeout(hoverTimer.current);
+        onParticleSelect(idx);
+      }
+    };
+
+    const onPointerCancel = () => {
+      pointerStart.current = null;
+    };
+
     canvas.addEventListener('pointermove', onPointerMove);
-    return () => canvas.removeEventListener('pointermove', onPointerMove);
-  }, [camera, onParticleHover, particles, raycaster, size]);
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('pointerleave', clearHover);
+
+    return () => {
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
+      canvas.removeEventListener('pointerleave', clearHover);
+      clearHover();
+    };
+  }, [activeAgency, camera, gl, onParticleSelect, particles]);
 
   if (count === 0) return null;
 
@@ -272,7 +329,7 @@ export default function GlobeParticles({
       <bufferGeometry key={count}>
         <bufferAttribute
           attach="attributes-position"
-          args={[positionsRef.current.length > 0 ? positionsRef.current : scatteredPositions, 3]}
+          args={[scatteredPositions, 3]}
         />
         <bufferAttribute
           attach="attributes-color"
