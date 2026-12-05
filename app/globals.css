@@ -337,20 +337,30 @@ input:focus {
    Landing page CTA button
    -------------------------------------------------------------------------- */
 .cta-btn {
-  display: inline-block;
-  padding: 16px 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 20px;
   border-radius: 99px;
-  background: linear-gradient(135deg, var(--color-warm-primary), var(--color-warm-secondary));
-  color: #fff;
-  font-weight: 600;
-  font-size: 1rem;
+  border: 1px solid rgba(255, 107, 53, 0.42);
+  background: rgba(19, 19, 26, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 0.8125rem;
   letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
   text-decoration: none;
-  box-shadow: 0 0 32px rgba(255, 107, 53, 0.35), 0 4px 16px rgba(0, 0, 0, 0.4);
-  transition: box-shadow 0.2s ease, transform 0.15s ease;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45), 0 0 18px rgba(255, 107, 53, 0.14);
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
 }
 .cta-btn:hover {
-  box-shadow: 0 0 52px rgba(255, 107, 53, 0.55), 0 6px 24px rgba(0, 0, 0, 0.5);
-  transform: translateY(-2px);
+  border-color: rgba(255, 107, 53, 0.75);
+  background: rgba(255, 107, 53, 0.16);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55), 0 0 26px rgba(255, 107, 53, 0.28);
+  transform: translateY(-1px);
 }
 

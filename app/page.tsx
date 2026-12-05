@@ -137,13 +137,13 @@ export default async function HomePage() {
 
       {/* CTA — bottom center */}
       <div style={{
-        position: 'fixed', bottom: '8%', left: '50%',
+        position: 'fixed', bottom: '20px', left: '50%',
         transform: 'translateX(-50%)',
-        zIndex: 10, textAlign: 'center',
+        zIndex: 5, textAlign: 'center',
       }}>
         {/* CTA button — handles SunShade Hub auth handoff */}
         <AuthGateButton />
-        <p style={{ color: 'rgba(255,255,255,0.35)', fontSize: '0.75rem', marginTop: '10px', letterSpacing: '0.05em' }}>
+        <p style={{ color: 'rgba(255,255,255,0.3)', fontSize: '0.68rem', marginTop: '6px', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>
           Anonymous &middot; Zero friction &middot; One minute
         </p>
       </div>
