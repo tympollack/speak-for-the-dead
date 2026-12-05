@@ -1,8 +1,10 @@
 'use client';
 
+export const dynamic = 'force-dynamic';
+
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { createClient } from '@/lib/supabase/client';
+import { createClient, reconcileLegacyHostAuthCookies } from '@/lib/supabase/client';
 import { AUTH_STATE_COOKIE, getCallbackReturnParams, getSafeNextPath } from '@/lib/auth/hub';
 
 function readAndClearAuthState(): string | null {
@@ -45,7 +47,10 @@ export default function AuthCallbackPage() {
         return;
       }
 
-      const supabase = createClient();
+      // Clear any stale legacy host-only auth cookie before reading the shared Hub session.
+      reconcileLegacyHostAuthCookies({ forceClearHostOnly: true });
+
+      const supabase = await createClient();
 
       if (!accessToken || !refreshToken) {
         // Hub returns *.sunshade.icu targets without tokens; a shared session cookie may already exist.

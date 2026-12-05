@@ -16,19 +16,21 @@
  */
 
 import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
+
+const SSO_DOMAIN = '.sunshade.icu';
 
 /**
  * Returns an async server-side Supabase client that reads/writes the auth
- * session via Next.js cookie store.
- *
- * `setAll` is wrapped in a try/catch because cookies cannot be mutated inside
- * Server Components (only Route Handlers and Server Actions).  The silent
- * catch prevents crashes while still allowing session refreshes in mutable
- * contexts.
+ * session via Next.js cookie store and mirrors @digitalcanopy/supabase SSO
+ * cookie domain settings when running on *.sunshade.icu.
  */
 export async function createClient() {
   const cookieStore = await cookies();
+  const headerStore = await headers();
+  const rawHost = headerStore.get('x-forwarded-host') || headerStore.get('host') || '';
+  const hostname = rawHost.split(',')[0].trim().toLowerCase().split(':')[0];
+  const isSunShadeHost = hostname === 'sunshade.icu' || hostname.endsWith('.sunshade.icu');
 
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -47,7 +49,17 @@ export async function createClient() {
         setAll(cookiesToSet) {
           try {
             cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options),
+              cookieStore.set(name, value, {
+                ...options,
+                ...(isSunShadeHost
+                  ? {
+                      domain: SSO_DOMAIN,
+                      path: '/',
+                      sameSite: 'lax',
+                      secure: true,
+                    }
+                  : {}),
+              }),
             );
           } catch {
             // Intentionally suppressed: Server Components cannot set cookies.

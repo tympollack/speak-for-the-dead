@@ -54,41 +54,49 @@ async function fetchOutcomePages(
   return rows;
 }
 
+export const dynamic = 'force-dynamic';
+
 export default async function HomePage() {
-  const supabase = await createClient();
+  let totalFallenCount = 0;
+  let totalSparedCount = 0;
+  let particles: SkeletonRow[] = [];
 
-  const [fallenCountRes, sparedCountRes] = await Promise.all([
-    supabase
-      .from('unified_globe_skeleton')
-      .select('*', { count: 'exact', head: true })
-      .eq('outcome_type', 0),
-    supabase
-      .from('unified_globe_skeleton')
-      .select('*', { count: 'exact', head: true })
-      .eq('outcome_type', 1),
-  ]);
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const supabase = await createClient();
 
-  if (fallenCountRes.error) {
-    console.error('Failed to fetch fallen count:', fallenCountRes.error.message);
+    const [fallenCountRes, sparedCountRes] = await Promise.all([
+      supabase
+        .from('unified_globe_skeleton')
+        .select('*', { count: 'exact', head: true })
+        .eq('outcome_type', 0),
+      supabase
+        .from('unified_globe_skeleton')
+        .select('*', { count: 'exact', head: true })
+        .eq('outcome_type', 1),
+    ]);
+
+    if (fallenCountRes.error) {
+      console.error('Failed to fetch fallen count:', fallenCountRes.error.message);
+    }
+    if (sparedCountRes.error) {
+      console.error('Failed to fetch spared count:', sparedCountRes.error.message);
+    }
+
+    totalFallenCount = fallenCountRes.count ?? 0;
+    totalSparedCount = sparedCountRes.count ?? 0;
+
+    // Ensure Fallen particles are represented even when Spared records dominate volume,
+    // while keeping total WebGL particles capped at MAX_GLOBE_PARTICLES.
+    const fallenTarget = Math.min(totalFallenCount, MAX_FALLEN_SAMPLE);
+    const sparedTarget = Math.min(totalSparedCount, MAX_GLOBE_PARTICLES - fallenTarget);
+
+    const [fallenRows, sparedRows] = await Promise.all([
+      fetchOutcomePages(supabase, 0, fallenTarget),
+      fetchOutcomePages(supabase, 1, sparedTarget),
+    ]);
+
+    particles = [...fallenRows, ...sparedRows];
   }
-  if (sparedCountRes.error) {
-    console.error('Failed to fetch spared count:', sparedCountRes.error.message);
-  }
-
-  const totalFallenCount = fallenCountRes.count ?? 0;
-  const totalSparedCount = sparedCountRes.count ?? 0;
-
-  // Ensure Fallen particles are represented even when Spared records dominate volume,
-  // while keeping total WebGL particles capped at MAX_GLOBE_PARTICLES.
-  const fallenTarget = Math.min(totalFallenCount, MAX_FALLEN_SAMPLE);
-  const sparedTarget = Math.min(totalSparedCount, MAX_GLOBE_PARTICLES - fallenTarget);
-
-  const [fallenRows, sparedRows] = await Promise.all([
-    fetchOutcomePages(supabase, 0, fallenTarget),
-    fetchOutcomePages(supabase, 1, sparedTarget),
-  ]);
-
-  const particles = [...fallenRows, ...sparedRows];
 
   return (
     <>
@@ -143,7 +151,7 @@ export default async function HomePage() {
       }}>
         {/* CTA button — handles SunShade Hub auth handoff */}
         <AuthGateButton />
-        <p style={{ color: 'rgba(255,255,255,0.3)', fontSize: '0.68rem', marginTop: '6px', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>
+        <p style={{ color: 'rgba(255,255,255,0.62)', fontSize: '0.68rem', marginTop: '6px', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>
           Anonymous &middot; Zero friction &middot; One minute
         </p>
       </div>

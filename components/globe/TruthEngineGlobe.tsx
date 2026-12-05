@@ -1,9 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useState, useMemo, useRef, useCallback } from 'react';
+import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { createClient } from '@/lib/supabase/client';
+import { trackSftdEvent } from '@/lib/analytics';
+import { GlassCard, Skeleton } from '@/components/canopy/primitives';
 import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { useFrame } from '@react-three/fiber';
@@ -55,18 +57,32 @@ export default function TruthEngineGlobe({
   const quoteCache = useRef<Map<string, string>>(new Map());
   const pendingQuotes = useRef<Map<string, Promise<string>>>(new Map());
   const selectionVersion = useRef(0);
-  const supabase = useMemo(() => createClient(), []);
 
   const handleAgencyFilter = useCallback((agencies: string[]) => {
     selectionVersion.current += 1;
     setSelectedParticle(null);
     setActiveAgencies(agencies);
+    trackSftdEvent('agency_filter_change', {
+      agencies,
+      filter_count: agencies.length,
+    });
   }, []);
 
   const closeSelectedParticle = useCallback(() => {
     selectionVersion.current += 1;
     setSelectedParticle(null);
   }, []);
+
+  useEffect(() => {
+    if (!selectedParticle) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeSelectedParticle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeSelectedParticle, selectedParticle]);
 
   const handleParticleSelect = useCallback((index: number) => {
     const particle = particles[index];
@@ -79,6 +95,8 @@ export default function TruthEngineGlobe({
       closeSelectedParticle();
       return;
     }
+
+    trackSftdEvent('particle_preview_open', { record_id: particle.id });
 
     const version = ++selectionVersion.current;
     const cachedQuote = quoteCache.current.get(particle.id);
@@ -95,6 +113,7 @@ export default function TruthEngineGlobe({
       pendingQuote = (async () => {
         let quote = 'A story from Speak for the Dead.';
         try {
+          const supabase = await createClient();
           const { data, error } = await supabase
             .from('unified_stories_pool')
             .select('pull_quote')
@@ -123,7 +142,7 @@ export default function TruthEngineGlobe({
         setSelectedParticle({ id: particle.id, pull_quote: quote });
       }
     });
-  }, [activeAgencies, closeSelectedParticle, particles, supabase]);
+  }, [activeAgencies, closeSelectedParticle, particles]);
 
   return (
     <div style={wrapperStyle}>
@@ -185,32 +204,48 @@ export default function TruthEngineGlobe({
 
       {/* ── Particle tooltip ──────────────────────────────────── */}
       {selectedParticle && (
-        <div style={tooltipStyle} className="glass">
-          {/* Quote */}
-          <p className="text-playfair" style={quoteStyle}>
-            {selectedParticle.pull_quote
-              ? <>&ldquo;{selectedParticle.pull_quote}&rdquo;</>
-              : 'Loading their story…'}
-          </p>
+        <div style={tooltipWrapStyle} role="dialog" aria-label="Selected record preview">
+          <GlassCard
+            variant="default"
+            padding="md"
+            style={{
+              borderRadius: 20,
+              backgroundColor: 'rgba(19, 19, 26, 0.86)',
+              borderColor: 'rgba(255, 255, 255, 0.12)',
+            }}
+          >
+            {/* Quote */}
+            {selectedParticle.pull_quote ? (
+              <p className="text-playfair" style={quoteStyle}>
+                &ldquo;{selectedParticle.pull_quote}&rdquo;
+              </p>
+            ) : (
+              <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <Skeleton variant="text" width="92%" height={18} />
+                <Skeleton variant="text" width="68%" height={18} />
+              </div>
+            )}
 
-          {/* Actions */}
-          <div style={tooltipActionsStyle}>
-            <Link
-              href={`/story/${selectedParticle.id}`}
-              style={readMoreStyle}
-              id={`story-link-${selectedParticle.id}`}
-            >
-              Read their story&nbsp;→
-            </Link>
-            <button
-              style={closeStyle}
-              onClick={closeSelectedParticle}
-              aria-label="Close"
-              id="tooltip-close"
-            >
-              ×
-            </button>
-          </div>
+            {/* Actions */}
+            <div style={tooltipActionsStyle}>
+              <Link
+                href={`/story/${selectedParticle.id}`}
+                style={readMoreStyle}
+                id={`story-link-${selectedParticle.id}`}
+              >
+                Read their story&nbsp;→
+              </Link>
+              <button
+                type="button"
+                style={closeStyle}
+                onClick={closeSelectedParticle}
+                aria-label="Close"
+                id="tooltip-close"
+              >
+                ×
+              </button>
+            </div>
+          </GlassCard>
         </div>
       )}
     </div>
@@ -266,18 +301,17 @@ const wrapperStyle: React.CSSProperties = {
   overflow: 'hidden',
 };
 
-const tooltipStyle: React.CSSProperties = {
+const tooltipWrapStyle: React.CSSProperties = {
   position: 'absolute',
   bottom: '92px',
   left: '50%',
   transform: 'translateX(-50%)',
   maxWidth: '520px',
   width: 'calc(100% - 32px)',
-  borderRadius: '20px',
-  padding: '22px 26px',
   zIndex: 20,
   animation: 'fadeUp 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
   boxShadow: '0 0 60px rgba(255,107,53,0.15), 0 8px 32px rgba(0,0,0,0.6)',
+  borderRadius: '20px',
   pointerEvents: 'auto',
 };
 
@@ -303,6 +337,9 @@ const readMoreStyle: React.CSSProperties = {
   letterSpacing: '0.03em',
   transition: 'opacity 150ms ease',
   textDecoration: 'none',
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: '32px',
 };
 
 const closeStyle: React.CSSProperties = {

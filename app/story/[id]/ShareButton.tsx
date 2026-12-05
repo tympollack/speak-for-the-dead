@@ -1,43 +1,54 @@
 'use client';
 
+import { useState } from 'react';
+import { trackSftdEvent } from '@/lib/analytics';
+import { buildShareUrl } from '@/lib/links';
+import { PrimaryButton } from '@/components/canopy/primitives';
+
 interface ShareButtonProps {
   storyId: string;
 }
 
 export default function ShareButton({ storyId }: ShareButtonProps) {
+  const [copied, setCopied] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+
   const handleShare = async () => {
-    const url = `${window.location.origin}/story/${storyId}`;
+    if (isSharing) return;
+    setIsSharing(true);
     try {
+      const destination = `${window.location.origin}/story/${storyId}`;
+      const shareUrl = await buildShareUrl(destination, storyId);
+      trackSftdEvent('story_share', { story_id: storyId });
+
       if (navigator.share) {
-        await navigator.share({ title: 'A story from Speak for the Dead', url });
+        await navigator.share({ title: 'A story from Speak for the Dead', url: shareUrl });
       } else {
-        await navigator.clipboard.writeText(url);
-        // Simple feedback — no toast library dependency
-        const btn = document.getElementById('share-btn');
-        if (btn) { btn.textContent = 'Link copied!'; setTimeout(() => { btn.textContent = 'Share this story'; }, 2000); }
+        await navigator.clipboard.writeText(shareUrl);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
       }
-    } catch { /* user cancelled share */ }
+    } catch {
+      /* user cancelled share */
+    } finally {
+      setIsSharing(false);
+    }
   };
 
   return (
-    <button
-      id="share-btn"
-      onClick={handleShare}
+    <PrimaryButton
+      testID="share-btn"
+      variant="glass"
+      size="sm"
+      isLoading={isSharing}
+      onPress={handleShare}
       style={{
-        padding: '10px 20px',
-        borderRadius: '99px',
-        border: '1px solid rgba(255,255,255,0.2)',
-        background: 'rgba(255,255,255,0.04)',
-        color: 'rgba(255,255,255,0.7)',
-        fontSize: '0.875rem',
-        cursor: 'pointer',
-        fontFamily: 'inherit',
-        transition: 'border-color 0.2s, color 0.2s',
+        borderRadius: 9999,
+        minHeight: 36,
+        paddingHorizontal: 18,
       }}
-      onMouseEnter={(e) => { (e.currentTarget).style.borderColor = 'rgba(255,255,255,0.4)'; (e.currentTarget).style.color = '#fff'; }}
-      onMouseLeave={(e) => { (e.currentTarget).style.borderColor = 'rgba(255,255,255,0.2)'; (e.currentTarget).style.color = 'rgba(255,255,255,0.7)'; }}
     >
-      Share this story
-    </button>
+      {copied ? 'Link copied!' : 'Share this story'}
+    </PrimaryButton>
   );
 }

@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/client';
 import { loginPath } from '@/lib/auth/hub';
+import { trackSftdEvent } from '@/lib/analytics';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
@@ -11,7 +12,8 @@ export default function AuthGateButton() {
 
   const handleClick = async () => {
     setIsLoading(true);
-    const supabase = createClient();
+    trackSftdEvent('enter_hub_cta_click', { target: 'submit' });
+    const supabase = await createClient();
     
     // Check current Supabase Auth user state
     const { data: { user } } = await supabase.auth.getUser();

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 
 /* ── Types ──────────────────────────────────────────────────── */
@@ -84,7 +85,7 @@ export default function GlobeControls({
         </div>
       </div>
 
-      {/* ── Agency filter pills ──────────────────────────────── */}
+      {/* ── Agency filter pills & accessible table link ──────── */}
       <div style={pillRowWrapStyle}>
         <div style={pillRowStyle} role="group" aria-label="Filter by agency">
           {AGENCIES.map((agency) => {
@@ -101,6 +102,13 @@ export default function GlobeControls({
               />
             );
           })}
+          <Link
+            href="/records"
+            style={browseRecordsLinkStyle}
+            aria-label="Browse all records in accessible table"
+          >
+            Browse Records →
+          </Link>
         </div>
       </div>
     </div>
@@ -123,7 +131,8 @@ function AgencyPill({
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: '5px 14px',
+    minHeight: '32px',
+    padding: '6px 14px',
     borderRadius: '100px',
     fontSize: '0.7rem',
     fontWeight: 700,
@@ -263,6 +272,26 @@ const pillRowWrapStyle: React.CSSProperties = {
 const pillRowStyle: React.CSSProperties = {
   display: 'flex',
   flexWrap: 'wrap',
+  alignItems: 'center',
   gap: '6px',
   padding: '0 2px',
+};
+
+const browseRecordsLinkStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minHeight: '32px',
+  padding: '6px 14px',
+  borderRadius: '100px',
+  fontSize: '0.7rem',
+  fontWeight: 600,
+  letterSpacing: '0.08em',
+  textTransform: 'uppercase',
+  textDecoration: 'none',
+  border: '1px solid rgba(76, 201, 240, 0.35)',
+  background: 'rgba(76, 201, 240, 0.08)',
+  color: '#67E8F9',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
 };
