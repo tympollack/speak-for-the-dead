@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import GlobeSection from '@/components/globe/GlobeSection';
 import AuthGateButton from '@/components/AuthGateButton';
@@ -10,7 +9,12 @@ export const metadata: Metadata = {
     'Every story is an evidence point. Every cluster is a systemic failure. The human cost of regulatory rollback, in real time.',
 };
 
-
+interface GlobeSkeletonRow {
+  id: string;
+  outcome_type: 0 | 1;
+  is_anchor: boolean | null;
+  agency_codes: string[] | null;
+}
 
 export default async function HomePage() {
   const supabase = await createClient();
@@ -20,7 +24,7 @@ export default async function HomePage() {
     .from('globe_skeleton')
     .select('*', { count: 'exact', head: true });
 
-  let particles: any[] = [];
+  let particles: GlobeSkeletonRow[] = [];
   
   if (count && count > 0) {
     const pageSize = 1000;
@@ -33,7 +37,7 @@ export default async function HomePage() {
       promises.push(
         supabase
           .from('globe_skeleton')
-          .select('outcome_type, is_anchor, agency_codes')
+          .select('id, outcome_type, is_anchor, agency_codes')
           .range(i * pageSize, (i + 1) * pageSize - 1)
       );
     }
@@ -48,7 +52,8 @@ export default async function HomePage() {
     <>
       {/* Full-viewport globe — map DB verification_tier to the boolean GlobeParticle expects */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
-        <GlobeSection particles={(particles ?? []).map((p) => ({
+        <GlobeSection particles={(particles ?? []).filter((p) => p.id).map((p) => ({
+          id: p.id,
           outcome_type: p.outcome_type,
           is_anchor: !!p.is_anchor,
           agency_codes: Array.isArray(p.agency_codes) ? p.agency_codes : [],

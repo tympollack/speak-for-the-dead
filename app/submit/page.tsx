@@ -1,13 +1,23 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import IntakeForm from '@/components/intake/IntakeForm';
+import { createClient } from '@/lib/supabase/server';
+import { loginPath } from '@/lib/auth/hub';
 
 export const metadata: Metadata = {
   title: 'Share a Story | Speak for the Dead',
   description: 'Add your story to Speak for the Dead. Anonymous, respectful, and designed for those who grieve.',
 };
 
-export default function SubmitPage() {
+export default async function SubmitPage() {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    redirect(loginPath('/submit'));
+  }
+
   return (
     <div style={{
       minHeight: '100vh',
