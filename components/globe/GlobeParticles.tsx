@@ -46,14 +46,39 @@ function outcomeColor(
   outcome_type: 0 | 1,
   is_anchor: boolean
 ): [number, number, number] {
-  const boost = is_anchor ? 1.3 : 1.0;
+  const boost = is_anchor ? 1.15 : 1.0;
   if (outcome_type === 0) {
     // Fallen (FATALITY/INJURY/ILLNESS) -> Warm Red/Orange
-    return [1.0 * boost, 0.45 * boost, 0.2 * boost];
+    return [1.0 * boost, 0.38 * boost, 0.14 * boost];
   } else {
     // Spared (SPARED/NEAR_MISS) -> Cool Blue/Cyan
-    return [0.25 * boost, 0.77 * boost, 0.94 * boost];
+    return [0.2 * boost, 0.65 * boost, 0.88 * boost];
   }
+}
+
+/* ── Soft circular particle sprite ──────────────────────────── */
+function createParticleTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size / 2;
+  const gradient = ctx.createRadialGradient(half, half, 0, half, half, half);
+  gradient.addColorStop(0.0, 'rgba(255, 255, 255, 1)');
+  gradient.addColorStop(0.35, 'rgba(255, 255, 255, 0.85)');
+  gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.25)');
+  gradient.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /* ── Component ──────────────────────────────────────────────── */
@@ -124,11 +149,14 @@ export default function GlobeParticles({
     const arr = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       const p = particles[i];
+      // Keep additive opacity moderate so dense particle counts don't clip to white;
+      // let Fallen embers read slightly stronger than the larger Spared field.
+      const baseAlpha = p.outcome_type === 0 ? 0.78 : 0.42;
       if (!activeAgency) {
-        arr[i] = 1.0;
+        arr[i] = baseAlpha;
       } else {
         const matches = p.agency_codes.includes(activeAgency);
-        arr[i] = matches ? 1.0 : 0.1;
+        arr[i] = matches ? baseAlpha : 0.06;
       }
     }
     return arr;
@@ -144,10 +172,23 @@ export default function GlobeParticles({
       arr[i * 4]     = Math.min(r, 1.0);
       arr[i * 4 + 1] = Math.min(g, 1.0);
       arr[i * 4 + 2] = Math.min(b, 1.0);
-      arr[i * 4 + 3] = 1.0; // Initial alpha
+      arr[i * 4 + 3] = p.outcome_type === 0 ? 0.78 : 0.42; // Initial alpha
     }
     return arr;
   }, [count, particles]);
+
+  /* ── Density-scaled point size & circular sprite ─────────── */
+  const pointSize = useMemo(() => {
+    if (count <= 0) return 0.035;
+    return Math.max(0.013, Math.min(0.035, 1.3 / Math.sqrt(count)));
+  }, [count]);
+
+  const particleTexture = useMemo(() => createParticleTexture(), []);
+  useEffect(() => {
+    return () => {
+      particleTexture?.dispose();
+    };
+  }, [particleTexture]);
 
   /* ── Sizes ───────────────────────────────────────────────── */
   const sizes = useMemo<Float32Array>(() => {
@@ -361,7 +402,9 @@ export default function GlobeParticles({
       </bufferGeometry>
       <pointsMaterial
         vertexColors
-        size={0.035}
+        map={particleTexture ?? undefined}
+        alphaTest={0.01}
+        size={pointSize}
         sizeAttenuation
         transparent
         depthWrite={false}

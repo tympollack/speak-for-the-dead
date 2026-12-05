@@ -171,9 +171,9 @@ export default function TruthEngineGlobe({
         {/* Post-processing */}
         <EffectComposer>
           <Bloom
-            luminanceThreshold={0.05}
-            luminanceSmoothing={0.9}
-            intensity={2.5}
+            luminanceThreshold={0.45}
+            luminanceSmoothing={0.7}
+            intensity={0.65}
             resolutionScale={0.5}
           />
         </EffectComposer>
