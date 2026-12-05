@@ -3,18 +3,18 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { AUTH_STATE_COOKIE, getSafeNextPath } from '@/lib/auth/hub';
 
-function getSafeNextPath(rawNext: string | null): string {
-  if (
-    rawNext &&
-    rawNext.startsWith('/') &&
-    !rawNext.startsWith('//') &&
-    !rawNext.includes('\\')
-  ) {
-    return rawNext;
-  }
+function readAndClearAuthState(): string | null {
+  const prefix = `${AUTH_STATE_COOKIE}=`;
+  const cookie = document.cookie
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
 
-  return '/';
+  document.cookie = `${AUTH_STATE_COOKIE}=; Path=/auth/callback; Max-Age=0; SameSite=Lax`;
+
+  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : null;
 }
 
 export default function AuthCallbackPage() {
@@ -26,9 +26,19 @@ export default function AuthCallbackPage() {
 
     const completeSignIn = async () => {
       const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const query = new URLSearchParams(window.location.search);
       const accessToken = params.get('access_token');
       const refreshToken = params.get('refresh_token');
-      const nextPath = getSafeNextPath(params.get('next'));
+      const nextPath = getSafeNextPath(query.get('next'), window.location.origin);
+      const returnedState = query.get('state');
+      const expectedState = readAndClearAuthState();
+
+      window.history.replaceState(null, '', window.location.pathname);
+
+      if (!returnedState || !expectedState || returnedState !== expectedState) {
+        setMessage('Sign-in could not be verified. Please return home and try again.');
+        return;
+      }
 
       if (!accessToken || !refreshToken) {
         setMessage('Sign-in could not be completed. Please return home and try again.');
@@ -48,7 +58,6 @@ export default function AuthCallbackPage() {
         return;
       }
 
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
       router.replace(nextPath);
     };
 

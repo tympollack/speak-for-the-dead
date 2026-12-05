@@ -1,6 +1,7 @@
 'use client';
 
 import { createClient } from '@/lib/supabase/client';
+import { loginPath } from '@/lib/auth/hub';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
@@ -20,10 +21,7 @@ export default function AuthGateButton() {
       router.push('/submit');
     } else {
       // NO session exists: Redirect to SunShade Hub login route
-      const rawHubUrl = process.env.NEXT_PUBLIC_SUNSHADE_HUB_URL || 'https://hub.sunshade.icu';
-      const hubUrl = rawHubUrl.replace(/\/+$/, ''); // Strip trailing slash if present
-      const callbackUrl = encodeURIComponent(`${window.location.origin}/submit`);
-      window.location.href = `${hubUrl}/auth?redirectTo=${callbackUrl}`;
+      window.location.href = loginPath('/submit');
     }
     
     setIsLoading(false);

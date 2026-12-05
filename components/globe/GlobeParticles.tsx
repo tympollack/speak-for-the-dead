@@ -82,6 +82,12 @@ export default function GlobeParticles({
     return arr;
   }, [count]);
 
+  /* ── Writable position buffer owned by the geometry ─────── */
+  const geometryPositions = useMemo<Float32Array>(
+    () => new Float32Array(scatteredPositions),
+    [scatteredPositions],
+  );
+
   /* ── Clustered positions (agency filter active) ──────────── */
   const clusteredPositions = useMemo<Float32Array>(() => {
     if (!activeAgency) return scatteredPositions;
@@ -235,18 +241,26 @@ export default function GlobeParticles({
 
       particleRaycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
       const hits = particleRaycaster.intersectObject(pointsRef.current);
-      const idx = hits[0]?.index;
+      let best: THREE.Intersection | null = null;
 
-      if (idx === undefined) return null;
+      for (const hit of hits) {
+        if (hit.index === undefined) continue;
+        const p = particles[hit.index];
+        if (!p) continue;
+        if (activeAgency && !p.agency_codes.includes(activeAgency)) continue;
 
-      const p = particles[idx];
-      if (!p) return null;
-
-      if (activeAgency && !p.agency_codes.includes(activeAgency)) {
-        return null;
+        const rayDistance = hit.distanceToRay ?? 0;
+        const bestRayDistance = best?.distanceToRay ?? 0;
+        if (
+          !best ||
+          rayDistance < bestRayDistance ||
+          (rayDistance === bestRayDistance && hit.distance < best.distance)
+        ) {
+          best = hit;
+        }
       }
 
-      return idx;
+      return best?.index ?? null;
     };
 
     const clearHover = () => {
@@ -329,7 +343,7 @@ export default function GlobeParticles({
       <bufferGeometry key={count}>
         <bufferAttribute
           attach="attributes-position"
-          args={[scatteredPositions, 3]}
+          args={[geometryPositions, 3]}
         />
         <bufferAttribute
           attach="attributes-color"
