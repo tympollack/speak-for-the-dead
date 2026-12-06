@@ -2,6 +2,7 @@
 
 import { useReducer, useCallback } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import { trackSftdEvent } from '@/lib/analytics';
 import type { StoryAnalysis } from '@/lib/schemas/analysis.schema';
 import SoftToggle from './SoftToggle';
 import NarrativeStep from './NarrativeStep';
@@ -233,6 +234,7 @@ export default function IntakeForm() {
   const handleContinueFromNarrative = useCallback(async () => {
     // Amendment 1: LLM fires ONLY here — never on blur, never debounced.
     dispatch({ type: 'START_ANALYSIS' });
+    trackSftdEvent('story_analyze_start', { story_type: state.storyType });
     try {
       const res = await fetch('/api/analyze', {
         method: 'POST',
@@ -256,6 +258,7 @@ export default function IntakeForm() {
   const handleSubmit = useCallback(async () => {
     if (!state.storyAnalysis) return;
     dispatch({ type: 'SUBMIT_START' });
+    trackSftdEvent('story_submit_start', { story_type: state.storyType });
     try {
       const res = await fetch('/api/submit', {
         method: 'POST',
@@ -274,6 +277,10 @@ export default function IntakeForm() {
         dispatch({ type: 'SUBMIT_ERROR', payload: data.message ?? 'Submission failed. Please try again.' });
         return;
       }
+      trackSftdEvent('story_submit_complete', {
+        story_type: state.storyType,
+        has_document: Boolean(state.stagingId),
+      });
       dispatch({ type: 'SUBMIT_SUCCESS', payload: data.story_id });
     } catch {
       dispatch({ type: 'SUBMIT_ERROR', payload: 'Something went wrong. Please try again.' });

@@ -1,9 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useState, useMemo, useRef, useCallback } from 'react';
+import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { createClient } from '@/lib/supabase/client';
+import { trackSftdEvent } from '@/lib/analytics';
+import { GlassCard, Skeleton } from '@/components/canopy/primitives';
 import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { useFrame } from '@react-three/fiber';
@@ -19,12 +21,17 @@ const GlobeParticles = dynamic(() => import('./GlobeParticles'), { ssr: false })
 /* ── Props ──────────────────────────────────────────────────── */
 interface TruthEngineGlobeProps {
   particles: GlobeParticle[];
+  totalFallenCount?: number;
+  totalSparedCount?: number;
 }
 
 /* ── Component ──────────────────────────────────────────────── */
-export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
-  const supabase = useMemo(() => createClient(), []);
-  const [activeAgency, setActiveAgency] = useState<string | null>(null);
+export default function TruthEngineGlobe({
+  particles,
+  totalFallenCount,
+  totalSparedCount,
+}: TruthEngineGlobeProps) {
+  const [activeAgencies, setActiveAgencies] = useState<string[]>([]);
   const [selectedParticle, setSelectedParticle] = useState<{
     id: string;
     pull_quote: string | null;
@@ -32,6 +39,9 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
 
   /* ── Counts ─────────────────────────────────────────────── */
   const { fallenCount, sparedCount } = useMemo(() => {
+    if (totalFallenCount !== undefined && totalSparedCount !== undefined) {
+      return { fallenCount: totalFallenCount, sparedCount: totalSparedCount };
+    }
     let fallen = 0;
     let spared = 0;
     for (const p of particles) {
@@ -42,16 +52,20 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
       }
     }
     return { fallenCount: fallen, sparedCount: spared };
-  }, [particles]);
+  }, [particles, totalFallenCount, totalSparedCount]);
 
   const quoteCache = useRef<Map<string, string>>(new Map());
   const pendingQuotes = useRef<Map<string, Promise<string>>>(new Map());
   const selectionVersion = useRef(0);
 
-  const handleAgencyFilter = useCallback((agency: string | null) => {
+  const handleAgencyFilter = useCallback((agencies: string[]) => {
     selectionVersion.current += 1;
     setSelectedParticle(null);
-    setActiveAgency(agency);
+    setActiveAgencies(agencies);
+    trackSftdEvent('agency_filter_change', {
+      agencies,
+      filter_count: agencies.length,
+    });
   }, []);
 
   const closeSelectedParticle = useCallback(() => {
@@ -59,14 +73,30 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
     setSelectedParticle(null);
   }, []);
 
+  useEffect(() => {
+    if (!selectedParticle) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeSelectedParticle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeSelectedParticle, selectedParticle]);
+
   const handleParticleSelect = useCallback((index: number) => {
     const particle = particles[index];
     if (!particle) return;
 
-    if (activeAgency && !particle.agency_codes.includes(activeAgency)) {
+    if (
+      activeAgencies.length > 0 &&
+      !particle.agency_codes.some((code) => activeAgencies.includes(code))
+    ) {
       closeSelectedParticle();
       return;
     }
+
+    trackSftdEvent('particle_preview_open', { record_id: particle.id });
 
     const version = ++selectionVersion.current;
     const cachedQuote = quoteCache.current.get(particle.id);
@@ -83,11 +113,11 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
       pendingQuote = (async () => {
         let quote = 'A story from Speak for the Dead.';
         try {
+          const supabase = await createClient();
           const { data, error } = await supabase
-            .from('stories')
+            .from('unified_stories_pool')
             .select('pull_quote')
             .eq('id', particle.id)
-            .eq('moderation_status', 'APPROVED')
             .maybeSingle();
 
           if (error) {
@@ -112,14 +142,14 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         setSelectedParticle({ id: particle.id, pull_quote: quote });
       }
     });
-  }, [activeAgency, closeSelectedParticle, particles, supabase]);
+  }, [activeAgencies, closeSelectedParticle, particles]);
 
   return (
     <div style={wrapperStyle}>
       {/* ── HUD overlay ─────────────────────────────────────── */}
       <div style={{ position: 'relative', zIndex: 50, pointerEvents: 'none' }}>
         <GlobeControls
-          activeAgency={activeAgency}
+          activeAgencies={activeAgencies}
           onAgencyFilter={handleAgencyFilter}
           fallenCount={fallenCount}
           sparedCount={sparedCount}
@@ -140,12 +170,12 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         <pointLight position={[-5, -5, -5]} intensity={0.6} color="#4CC9F0" />
 
         {/* Globe wire-sphere */}
-        <GlobeWireSphere activeAgency={activeAgency} />
+        <GlobeWireSphere hasActiveFilter={activeAgencies.length > 0} />
 
         {/* Particles */}
         <GlobeParticles
           particles={particles}
-          activeAgency={activeAgency}
+          activeAgencies={activeAgencies}
           onParticleSelect={handleParticleSelect}
         />
 
@@ -163,9 +193,9 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
         {/* Post-processing */}
         <EffectComposer>
           <Bloom
-            luminanceThreshold={0.05}
-            luminanceSmoothing={0.9}
-            intensity={2.5}
+            luminanceThreshold={0.32}
+            luminanceSmoothing={0.75}
+            intensity={0.95}
             resolutionScale={0.5}
           />
         </EffectComposer>
@@ -174,32 +204,48 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
 
       {/* ── Particle tooltip ──────────────────────────────────── */}
       {selectedParticle && (
-        <div style={tooltipStyle} className="glass">
-          {/* Quote */}
-          <p className="text-playfair" style={quoteStyle}>
-            {selectedParticle.pull_quote
-              ? <>&ldquo;{selectedParticle.pull_quote}&rdquo;</>
-              : 'Loading their story…'}
-          </p>
+        <div style={tooltipWrapStyle} role="dialog" aria-label="Selected record preview">
+          <GlassCard
+            variant="default"
+            padding="md"
+            style={{
+              borderRadius: 20,
+              backgroundColor: 'rgba(19, 19, 26, 0.86)',
+              borderColor: 'rgba(255, 255, 255, 0.12)',
+            }}
+          >
+            {/* Quote */}
+            {selectedParticle.pull_quote ? (
+              <p className="text-playfair" style={quoteStyle}>
+                &ldquo;{selectedParticle.pull_quote}&rdquo;
+              </p>
+            ) : (
+              <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <Skeleton variant="text" width="92%" height={18} />
+                <Skeleton variant="text" width="68%" height={18} />
+              </div>
+            )}
 
-          {/* Actions */}
-          <div style={tooltipActionsStyle}>
-            <Link
-              href={`/story/${selectedParticle.id}`}
-              style={readMoreStyle}
-              id={`story-link-${selectedParticle.id}`}
-            >
-              Read their story&nbsp;→
-            </Link>
-            <button
-              style={closeStyle}
-              onClick={closeSelectedParticle}
-              aria-label="Close"
-              id="tooltip-close"
-            >
-              ×
-            </button>
-          </div>
+            {/* Actions */}
+            <div style={tooltipActionsStyle}>
+              <Link
+                href={`/story/${selectedParticle.id}`}
+                style={readMoreStyle}
+                id={`story-link-${selectedParticle.id}`}
+              >
+                Read their story&nbsp;→
+              </Link>
+              <button
+                type="button"
+                style={closeStyle}
+                onClick={closeSelectedParticle}
+                aria-label="Close"
+                id="tooltip-close"
+              >
+                ×
+              </button>
+            </div>
+          </GlassCard>
         </div>
       )}
     </div>
@@ -207,14 +253,14 @@ export default function TruthEngineGlobe({ particles }: TruthEngineGlobeProps) {
 }
 
 /* ── Wire sphere (globe outline) ─────────────────────────────── */
-function GlobeWireSphere({ activeAgency }: { activeAgency: string | null }) {
+function GlobeWireSphere({ hasActiveFilter }: { hasActiveFilter: boolean }) {
   const meshRef = useRef<THREE.Mesh>(null!);
   const materialRef = useRef<THREE.MeshBasicMaterial>(null!);
 
   useFrame(() => {
     // Lerp opacity
     if (materialRef.current) {
-      const targetOpacity = activeAgency ? 0.12 : 0.0;
+      const targetOpacity = hasActiveFilter ? 0.18 : 0.0;
       const currentOpacity = materialRef.current.opacity;
       const deltaO = targetOpacity - currentOpacity;
       if (Math.abs(deltaO) > 0.001) {
@@ -224,7 +270,7 @@ function GlobeWireSphere({ activeAgency }: { activeAgency: string | null }) {
     
     // Lerp position side-by-side
     if (meshRef.current) {
-      const targetX = activeAgency ? -1.0 : 0;
+      const targetX = hasActiveFilter ? -1.0 : 0;
       const currentX = meshRef.current.position.x;
       const deltaX = targetX - currentX;
       if (Math.abs(deltaX) > 0.001) {
@@ -255,18 +301,17 @@ const wrapperStyle: React.CSSProperties = {
   overflow: 'hidden',
 };
 
-const tooltipStyle: React.CSSProperties = {
+const tooltipWrapStyle: React.CSSProperties = {
   position: 'absolute',
-  bottom: '10%',
+  bottom: '92px',
   left: '50%',
   transform: 'translateX(-50%)',
   maxWidth: '520px',
-  width: 'calc(100% - 48px)',
-  borderRadius: '20px',
-  padding: '28px 32px',
+  width: 'calc(100% - 32px)',
   zIndex: 20,
   animation: 'fadeUp 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
   boxShadow: '0 0 60px rgba(255,107,53,0.15), 0 8px 32px rgba(0,0,0,0.6)',
+  borderRadius: '20px',
   pointerEvents: 'auto',
 };
 
@@ -292,6 +337,9 @@ const readMoreStyle: React.CSSProperties = {
   letterSpacing: '0.03em',
   transition: 'opacity 150ms ease',
   textDecoration: 'none',
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: '32px',
 };
 
 const closeStyle: React.CSSProperties = {

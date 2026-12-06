@@ -9,55 +9,109 @@ export const metadata: Metadata = {
     'Every story is an evidence point. Every cluster is a systemic failure. The human cost of regulatory rollback, in real time.',
 };
 
-interface GlobeSkeletonRow {
+const MAX_GLOBE_PARTICLES = 10000;
+const MAX_FALLEN_SAMPLE = 5000;
+const PAGE_SIZE = 1000;
+
+interface SkeletonRow {
   id: string;
-  outcome_type: 0 | 1;
+  outcome_type: number;
   is_anchor: boolean | null;
   agency_codes: string[] | null;
 }
 
-export default async function HomePage() {
-  const supabase = await createClient();
-  
-  // 1. Get total count first to know how many pages to fetch
-  const { count } = await supabase
-    .from('globe_skeleton')
-    .select('*', { count: 'exact', head: true });
+async function fetchOutcomePages(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  outcomeType: 0 | 1,
+  targetCount: number,
+): Promise<SkeletonRow[]> {
+  if (targetCount <= 0) return [];
 
-  let particles: GlobeSkeletonRow[] = [];
-  
-  if (count && count > 0) {
-    const pageSize = 1000;
-    // Cap at 10,000 particles (10 pages) for safety
-    const pages = Math.min(Math.ceil(count / pageSize), 10);
-    const promises = [];
-    
-    // 2. Fetch all pages in parallel to keep page load lightning fast
-    for (let i = 0; i < pages; i++) {
-      promises.push(
-        supabase
-          .from('globe_skeleton')
-          .select('id, outcome_type, is_anchor, agency_codes')
-          .range(i * pageSize, (i + 1) * pageSize - 1)
-      );
+  const pages = Math.ceil(targetCount / PAGE_SIZE);
+  const results = await Promise.all(
+    Array.from({ length: pages }, (_, i) => {
+      const from = i * PAGE_SIZE;
+      const to = Math.min((i + 1) * PAGE_SIZE - 1, targetCount - 1);
+      return supabase
+        .from('unified_globe_skeleton')
+        .select('id, outcome_type, is_anchor, agency_codes')
+        .eq('outcome_type', outcomeType)
+        .order('id', { ascending: true })
+        .range(from, to);
+    }),
+  );
+
+  const rows: SkeletonRow[] = [];
+  for (const res of results) {
+    if (res.error) {
+      console.error('Failed to fetch unified_globe_skeleton page:', res.error.message);
+      continue;
     }
-    
-    const results = await Promise.all(promises);
-    results.forEach((res) => {
-      if (res.data) particles = particles.concat(res.data);
-    });
+    if (res.data) {
+      rows.push(...(res.data as SkeletonRow[]));
+    }
+  }
+  return rows;
+}
+
+export const dynamic = 'force-dynamic';
+
+export default async function HomePage() {
+  let totalFallenCount = 0;
+  let totalSparedCount = 0;
+  let particles: SkeletonRow[] = [];
+
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const supabase = await createClient();
+
+    const [fallenCountRes, sparedCountRes] = await Promise.all([
+      supabase
+        .from('unified_globe_skeleton')
+        .select('*', { count: 'exact', head: true })
+        .eq('outcome_type', 0),
+      supabase
+        .from('unified_globe_skeleton')
+        .select('*', { count: 'exact', head: true })
+        .eq('outcome_type', 1),
+    ]);
+
+    if (fallenCountRes.error) {
+      console.error('Failed to fetch fallen count:', fallenCountRes.error.message);
+    }
+    if (sparedCountRes.error) {
+      console.error('Failed to fetch spared count:', sparedCountRes.error.message);
+    }
+
+    totalFallenCount = fallenCountRes.count ?? 0;
+    totalSparedCount = sparedCountRes.count ?? 0;
+
+    // Ensure Fallen particles are represented even when Spared records dominate volume,
+    // while keeping total WebGL particles capped at MAX_GLOBE_PARTICLES.
+    const fallenTarget = Math.min(totalFallenCount, MAX_FALLEN_SAMPLE);
+    const sparedTarget = Math.min(totalSparedCount, MAX_GLOBE_PARTICLES - fallenTarget);
+
+    const [fallenRows, sparedRows] = await Promise.all([
+      fetchOutcomePages(supabase, 0, fallenTarget),
+      fetchOutcomePages(supabase, 1, sparedTarget),
+    ]);
+
+    particles = [...fallenRows, ...sparedRows];
   }
 
   return (
     <>
       {/* Full-viewport globe — map DB verification_tier to the boolean GlobeParticle expects */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
-        <GlobeSection particles={(particles ?? []).filter((p) => p.id).map((p) => ({
-          id: p.id,
-          outcome_type: p.outcome_type,
-          is_anchor: !!p.is_anchor,
-          agency_codes: Array.isArray(p.agency_codes) ? p.agency_codes : [],
-        }))} />
+        <GlobeSection
+          particles={particles.map((p) => ({
+            id: String(p.id),
+            outcome_type: p.outcome_type === 0 ? 0 : 1,
+            is_anchor: !!p.is_anchor,
+            agency_codes: Array.isArray(p.agency_codes) ? p.agency_codes : [],
+          }))}
+          totalFallenCount={totalFallenCount}
+          totalSparedCount={totalSparedCount}
+        />
       </div>
 
       {/* Ambient radial glow behind globe */}
@@ -91,13 +145,13 @@ export default async function HomePage() {
 
       {/* CTA — bottom center */}
       <div style={{
-        position: 'fixed', bottom: '8%', left: '50%',
+        position: 'fixed', bottom: '20px', left: '50%',
         transform: 'translateX(-50%)',
-        zIndex: 10, textAlign: 'center',
+        zIndex: 5, textAlign: 'center',
       }}>
         {/* CTA button — handles SunShade Hub auth handoff */}
         <AuthGateButton />
-        <p style={{ color: 'rgba(255,255,255,0.35)', fontSize: '0.75rem', marginTop: '10px', letterSpacing: '0.05em' }}>
+        <p style={{ color: 'rgba(255,255,255,0.62)', fontSize: '0.68rem', marginTop: '6px', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>
           Anonymous &middot; Zero friction &middot; One minute
         </p>
       </div>
