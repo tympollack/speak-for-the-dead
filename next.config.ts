@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/health": ["./package.json", "./package-lock.json"],
+  },
   // Transpile Three.js and Digital Canopy ecosystem packages — required for Next.js 16 App Router
   transpilePackages: [
     "@digitalcanopy/supabase",

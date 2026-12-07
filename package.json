@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@digitalcanopy/analytics": "^0.2.0",
+    "@digitalcanopy/health": "^0.2.0",
     "@digitalcanopy/links": "^1.0.1",
     "@digitalcanopy/supabase": "^0.1.0",
     "@digitalcanopy/ui": "^0.3.0",
