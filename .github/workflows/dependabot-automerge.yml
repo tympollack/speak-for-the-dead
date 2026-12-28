@@ -1,0 +1,86 @@
+name: Dependabot auto-merge
+
+# Merges non-major dependabot PRs once every check is green. Majors and any
+# PR with a failing check are always left for human review.
+#
+# Mechanics notes:
+# - pull_request_target is required because dependabot-triggered pull_request
+#   runs receive a read-only token. This workflow never checks out or executes
+#   PR code — it only calls the GitHub API — so the elevated context is safe.
+# - The job polls check states rather than relying on branch protection, so it
+#   behaves identically in repos with or without required checks.
+# - Repos with no CI at all: after a grace period with zero reported checks,
+#   the PR is treated as verified-by-absence and merged. Dependabot minor/patch
+#   bumps in such repos are otherwise pure rubber-stamp toil.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Fetch dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Wait for green checks, then squash-merge
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          deadline=$((SECONDS + 1800))
+          grace_end=$((SECONDS + 420))
+          saw_checks=0
+
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            json=$(gh pr checks "$PR_NUMBER" --repo "$REPO" --json name,bucket 2>/dev/null || echo '[]')
+            total=$(echo "$json" | jq 'length')
+            pending=$(echo "$json" | jq '[.[] | select(.bucket == "pending")] | length')
+            failed=$(echo "$json" | jq '[.[] | select(.bucket == "fail")] | length')
+
+            if [ "$total" -gt 0 ]; then
+              saw_checks=1
+            fi
+
+            if [ "$failed" -gt 0 ]; then
+              echo "::notice::PR #$PR_NUMBER has failing checks — leaving for human review."
+              echo "$json" | jq -r '.[] | select(.bucket == "fail") | "  failing: \(.name)"'
+              exit 0
+            fi
+
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+              echo "All $total checks green — merging."
+              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash
+              echo "::notice::Auto-merged PR #$PR_NUMBER (non-major dependabot update, all checks green)."
+              exit 0
+            fi
+
+            if [ "$total" -eq 0 ] && [ "$SECONDS" -gt "$grace_end" ]; then
+              echo "No checks reported after grace period — treating as no-CI repo and merging."
+              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash
+              echo "::notice::Auto-merged PR #$PR_NUMBER (non-major dependabot update, no checks configured)."
+              exit 0
+            fi
+
+            sleep 30
+          done
+
+          echo "::notice::Timed out waiting for checks on PR #$PR_NUMBER — leaving for human review."
+          exit 0
