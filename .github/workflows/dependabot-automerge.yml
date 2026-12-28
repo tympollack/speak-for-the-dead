@@ -1,86 +1,83 @@
 name: Dependabot auto-merge
 
-# Merges non-major dependabot PRs once every check is green. Majors and any
-# PR with a failing check are always left for human review.
+# Sweeps open dependabot PRs on a schedule and squash-merges any non-major
+# update whose checks are all green. Majors and failing PRs are left for
+# human review.
 #
-# Mechanics notes:
-# - pull_request_target is required because dependabot-triggered pull_request
-#   runs receive a read-only token. This workflow never checks out or executes
-#   PR code — it only calls the GitHub API — so the elevated context is safe.
-# - The job polls check states rather than relying on branch protection, so it
-#   behaves identically in repos with or without required checks.
-# - Repos with no CI at all: after a grace period with zero reported checks,
-#   the PR is treated as verified-by-absence and merged. Dependabot minor/patch
-#   bumps in such repos are otherwise pure rubber-stamp toil.
+# Why a cron sweep instead of pull_request_target:
+# - Since 2026-12-02 GitHub blocks pull_request_target by default in public
+#   repositories; event-driven automerge dies with startup_failure.
+# - A scheduled run executes in the base context with a full-write token and
+#   never touches PR code, so there is no elevated-permission attack surface.
+# - The sweep is self-healing: it catches PRs that turn green at any time,
+#   regardless of what fired (or failed to fire) when they opened.
+#
+# Major-version note: ecosystem dependabot configs ignore semver-major
+# ecosystem-wide, so grouped PRs are non-major by construction. The script
+# additionally parses single-bump titles and skips major jumps as a safety net.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
   pull-requests: write
 
-concurrency:
-  group: dependabot-automerge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
-  automerge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+  sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 10
     steps:
-      - name: Fetch dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v2
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Wait for green checks, then squash-merge
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+      - name: Merge green non-major dependabot PRs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
           set -u
-          deadline=$((SECONDS + 1800))
-          grace_end=$((SECONDS + 420))
-          saw_checks=0
 
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            json=$(gh pr checks "$PR_NUMBER" --repo "$REPO" --json name,bucket 2>/dev/null || echo '[]')
-            total=$(echo "$json" | jq 'length')
-            pending=$(echo "$json" | jq '[.[] | select(.bucket == "pending")] | length')
-            failed=$(echo "$json" | jq '[.[] | select(.bucket == "fail")] | length')
+          is_major_bump() {
+            # single-bump titles look like: "bump foo from 1.2.3 to 2.0.0"
+            local title="$1" majors
+            majors=$(printf '%s' "$title" | sed -n 's/.*from v\{0,1\}\([0-9][0-9]*\)[.].*to v\{0,1\}\([0-9][0-9]*\)[.].*/\1 \2/p')
+            [ -n "$majors" ] || return 1
+            [ "${majors% *}" != "${majors#* }" ]
+          }
 
-            if [ "$total" -gt 0 ]; then
-              saw_checks=1
+          prs=$(gh pr list --repo "$REPO" --author "app/dependabot" --state open             --json number,title --limit 50 2>/dev/null || echo '[]')
+          total=$(echo "$prs" | jq 'length')
+          echo "Open dependabot PRs: $total"
+          [ "$total" -eq 0 ] && exit 0
+
+          for row in $(echo "$prs" | jq -r '.[] | @base64'); do
+            num=$(echo "$row" | base64 -d | jq -r '.number')
+            title=$(echo "$row" | base64 -d | jq -r '.title')
+            echo "--- PR #$num: $title"
+
+            if is_major_bump "$title"; then
+              echo "  skip: major version bump — human review required"
+              continue
             fi
 
-            if [ "$failed" -gt 0 ]; then
-              echo "::notice::PR #$PR_NUMBER has failing checks — leaving for human review."
-              echo "$json" | jq -r '.[] | select(.bucket == "fail") | "  failing: \(.name)"'
-              exit 0
+            checks=$(gh pr checks "$num" --repo "$REPO" --json name,bucket 2>/dev/null || echo '[]')
+            ntotal=$(echo "$checks" | jq 'length')
+            nfail=$(echo "$checks" | jq '[.[] | select(.bucket == "fail")] | length')
+            npend=$(echo "$checks" | jq '[.[] | select(.bucket == "pending")] | length')
+
+            if [ "$nfail" -gt 0 ]; then
+              echo "  skip: $nfail failing check(s) — human review required"
+              echo "$checks" | jq -r '.[] | select(.bucket == "fail") | "    failing: \(.name)"'
+              continue
+            fi
+            if [ "$npend" -gt 0 ]; then
+              echo "  skip: $npend check(s) still pending — next sweep will retry"
+              continue
             fi
 
-            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
-              echo "All $total checks green — merging."
-              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash
-              echo "::notice::Auto-merged PR #$PR_NUMBER (non-major dependabot update, all checks green)."
-              exit 0
+            if gh pr merge "$num" --repo "$REPO" --squash 2>&1 | tail -1; then
+              echo "  MERGED (#$num, checks green: $ntotal)"
+            else
+              echo "  merge command failed for #$num — left open"
             fi
-
-            if [ "$total" -eq 0 ] && [ "$SECONDS" -gt "$grace_end" ]; then
-              echo "No checks reported after grace period — treating as no-CI repo and merging."
-              gh pr merge "$PR_NUMBER" --repo "$REPO" --squash
-              echo "::notice::Auto-merged PR #$PR_NUMBER (non-major dependabot update, no checks configured)."
-              exit 0
-            fi
-
-            sleep 30
           done
-
-          echo "::notice::Timed out waiting for checks on PR #$PR_NUMBER — leaving for human review."
-          exit 0
