@@ -86,7 +86,7 @@ const BLOCKLIST_PATTERNS: RegExp[] = [
   /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/,
 
   // Email addresses (simplified RFC-ish pattern)
-  /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/,
+  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/,
 
   // Credit card numbers (4 groups of 4 digits with optional separators)
   /\b(?:\d{4}[-\s]?){3}\d{4}\b/,
